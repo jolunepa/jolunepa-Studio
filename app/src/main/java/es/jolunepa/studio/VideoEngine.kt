@@ -373,7 +373,12 @@ object VideoEngine {
         fps30: Boolean,
         pips: List<Layer> = emptyList(),
         simple: Boolean = false,
+        /** Para la vista previa en móviles que no pueden con todo: 1 sin procesar audio, 2 sin música ni voz, 3 sin efectos generales. */
+        cut: Int = 0,
     ): Composition {
+        val noAudioFx = cut >= 1
+        val noExtraAudio = cut >= 2
+        val noCompVideo = cut >= 3
         val total = p.totalUs
         val ducks = if (p.duck) p.voices.map { (it.startMs * 1000)..(it.endMs * 1000) } else emptyList()
         val items = p.clips.mapIndexed { idx, c ->
@@ -395,7 +400,7 @@ object VideoEngine {
                 audio.add(pair.first)
                 video.add(pair.second)
             }
-            if (!simple && !c.isImage && !c.muted && (c.volume != 1f || ducks.isNotEmpty())) {
+            if (!simple && !noAudioFx && !c.isImage && !c.muted && (c.volume != 1f || ducks.isNotEmpty())) {
                 audio.add(GainAudioProcessor(c.volume, offsetUs = p.clipStartUs(idx), ducks = ducks))
             }
             if (!simple && (c.rotation != 0 || c.flip)) {
@@ -470,7 +475,7 @@ object VideoEngine {
         }
         sequences.add(EditedMediaItemSequence.Builder(items).build())
         // Música: se repite hasta cubrir todo el vídeo, sabiendo en qué momento va cada trozo.
-        p.music?.takeIf { !simple }?.let { m ->
+        p.music?.takeIf { !simple && !noExtraAudio }?.let { m ->
             val parts = mutableListOf<EditedMediaItem>()
             var at = 0L
             while (at < total && m.durationUs > 0 && parts.size < 200) {
@@ -483,7 +488,7 @@ object VideoEngine {
                     EditedMediaItem.Builder(mi)
                         .setRemoveVideo(true)
                         .setDurationUs(m.durationUs)
-                        .setEffects(Effects(listOf<AudioProcessor>(GainAudioProcessor(m.volume, offsetUs = at, ducks = ducks)), emptyList()))
+                        .setEffects(if (noAudioFx) Effects.EMPTY else Effects(listOf<AudioProcessor>(GainAudioProcessor(m.volume, offsetUs = at, ducks = ducks)), emptyList()))
                         .build(),
                 )
                 at += len
@@ -491,7 +496,7 @@ object VideoEngine {
             if (parts.isNotEmpty()) sequences.add(EditedMediaItemSequence.Builder(parts).build())
         }
         // Voz en off: cada grabación en su pista, con silencio antes y después.
-        if (!simple && p.voices.isNotEmpty()) {
+        if (!simple && !noExtraAudio && p.voices.isNotEmpty()) {
             val silence = ensureSilence(ctx, total)
             val silenceDur = silenceDurationUs(silence)
             fun silenceItem(lenUs: Long) = EditedMediaItem.Builder(
@@ -516,7 +521,7 @@ object VideoEngine {
                                     .build(),
                             ).build(),
                     ).setDurationUs(v.durationUs)
-                        .setEffects(Effects(listOf<AudioProcessor>(GainAudioProcessor(v.volume)), emptyList()))
+                        .setEffects(if (noAudioFx) Effects.EMPTY else Effects(listOf<AudioProcessor>(GainAudioProcessor(v.volume)), emptyList()))
                         .build(),
                 )
                 val rest = total - startUs - len
@@ -529,6 +534,9 @@ object VideoEngine {
         if (simple) {
             return Composition.Builder(sequences).setEffects(Effects(compAudio, compVideo)).build()
         }
+        if (noCompVideo) {
+            return Composition.Builder(sequences).setEffects(Effects(compAudio, compVideo)).build()
+        }
         val windows = ClipWindows(p)
         if (p.clips.any { it.motion != 0 || it.effect in listOf(5, 6, 7) || it.frames.isNotEmpty() }) compVideo.add(ClipMotion(windows))
         if (p.clips.any { it.effect in listOf(3, 4, 8) }) compVideo.add(ClipColor(windows))
@@ -539,7 +547,7 @@ object VideoEngine {
         }
         if (overlays.isNotEmpty()) compVideo.add(OverlayEffect(overlays))
         if (fps30) compVideo.add(FrameDropEffect.createDefaultFrameDropEffect(30f))
-        if (p.audioFadeIn || p.audioFadeOut) {
+        if (!noAudioFx && (p.audioFadeIn || p.audioFadeOut)) {
             compAudio.add(GainAudioProcessor(1f, if (p.audioFadeIn) 1_500_000L else 0, if (p.audioFadeOut) 1_500_000L else 0, total))
         }
         val builder = Composition.Builder(sequences)
@@ -551,10 +559,9 @@ object VideoEngine {
                     if (inputId < pipSettings.size) pipSettings[inputId] else full
             })
         }
-        return builder
-            .setEffects(Effects(compAudio, compVideo))
-            .experimentalSetForceAudioTrack(true)
-            .build()
+        builder.setEffects(Effects(compAudio, compVideo))
+        if (!noAudioFx) builder.experimentalSetForceAudioTrack(true)
+        return builder.build()
     }
 
     /** Dibuja cada capa en su propia imagen y la coloca en su sitio. */

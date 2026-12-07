@@ -169,7 +169,7 @@ fun VideoEditorScreen(
     var player by remember { mutableStateOf<CompositionPlayer?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf(false) }
-    // 0 = vista previa completa, 1 = simplificada, 2 = fotogramas sueltos (si el móvil no puede con el vídeo)
+    // 0 = completa; 1 sin procesar audio; 2 sin música ni voz; 3 sin efectos generales; 4 simplificada; 5 fotogramas sueltos
     var previewLevel by remember { mutableStateOf(0) }
     var previewMsg by remember { mutableStateOf<String?>(null) }
     var stillFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -243,15 +243,15 @@ fun VideoEditorScreen(
         player = null
         if (proj.clips.isEmpty()) return@LaunchedEffect
         val level = previewLevel
-        if (level >= 2) { previewError = true; return@LaunchedEffect }
+        if (level >= 5) { previewError = true; return@LaunchedEffect }
         try {
             val (w, h) = proj.outputSize(720)
-            val comp = VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 1)
+            val comp = VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 4, cut = level.coerceAtMost(3))
             val p = CompositionPlayer.Builder(ctx).build()
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
                     val cause = generateSequence(error as Throwable) { it.cause }.last()
-                    previewMsg = "${error.errorCodeName}: ${cause.javaClass.simpleName} ${cause.message ?: ""}".take(220)
+                    previewMsg = listOfNotNull(previewMsg, "[$level] ${error.errorCodeName}: ${cause.javaClass.simpleName} ${cause.message ?: ""}".take(200)).joinToString("\n")
                     if (previewLevel == level) previewLevel = level + 1
                 }
             })
@@ -263,7 +263,7 @@ fun VideoEditorScreen(
             previewError = level > 0
             player = p
         } catch (e: Throwable) {
-            previewMsg = "${e.javaClass.simpleName}: ${e.message ?: ""}".take(220)
+            previewMsg = listOfNotNull(previewMsg, "[$level] ${e.javaClass.simpleName}: ${e.message ?: ""}".take(200)).joinToString("\n")
             previewLevel = level + 1
         }
     }
@@ -286,7 +286,7 @@ fun VideoEditorScreen(
     }
 
     // Modo de fotogramas sueltos: se muestra la imagen del punto en el que estás.
-    val stillBucket = if (previewLevel >= 2) st.positionMs / 200 else -1L
+    val stillBucket = if (previewLevel >= 5) st.positionMs / 200 else -1L
     LaunchedEffect(stillBucket, st.project.clips) {
         if (stillBucket < 0) { stillFrame = null; return@LaunchedEffect }
         delay(40)
@@ -638,7 +638,7 @@ fun VideoEditorScreen(
     }
 
     fun togglePlay() {
-        if (previewLevel >= 2 && player == null) { stillPlaying = !stillPlaying; return }
+        if (previewLevel >= 5 && player == null) { stillPlaying = !stillPlaying; return }
         val p = player ?: return
         if (p.isPlaying) p.pause() else {
             if (st.positionMs >= st.project.totalUs / 1000 - 150) p.seekTo(0)
@@ -696,7 +696,7 @@ fun VideoEditorScreen(
                     idx?.let { FramingUi(it, st.project.clips[it], (posUs - st.project.clipStartUs(it)).coerceIn(0, st.project.clips[it].outDurationUs), framingBitmap) }
                 } else null
                 VideoPreview(
-                    st, surfaceView, showSafe, if (previewLevel >= 2) stillFrame else null,
+                    st, surfaceView, showSafe, if (previewLevel >= 5) stillFrame else null,
                     framing = framingUi,
                     onFraming = { idx, cx, cy, px, py, z -> onFramingGesture(idx, cx, cy, px, py, z) },
                     onFramingEnd = { st.endEdit() },
@@ -722,12 +722,21 @@ fun VideoEditorScreen(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC173404)).clickable { showDetail = !showDetail }.padding(6.dp),
                     ) {
                         Text(
-                            if (previewLevel >= 2) "Vista previa por fotogramas (el móvil no puede reproducir el montaje). Al guardar, el vídeo sale completo."
-                            else "Vista previa simplificada: sin efectos ni música. Al guardar, el vídeo sale completo.",
+                            when (previewLevel) {
+                                1 -> "Vista previa sin ajustes de volumen ni fundidos de sonido."
+                                2 -> "Vista previa sin música ni voz en off."
+                                3 -> "Vista previa sin música, voz, filtros, autozoom ni fundidos."
+                                4 -> "Vista previa simplificada: sin efectos ni música."
+                                else -> "Vista previa por fotogramas (el móvil no puede reproducir el montaje)."
+                            } + " Al guardar, el vídeo sale completo. Toca aquí para ver el motivo.",
                             color = C.AmberLight, fontSize = 12.sp,
                         )
                         val m = previewMsg
-                        if (showDetail && m != null) Text(m, color = C.Soft, fontSize = 10.sp)
+                        if (showDetail && m != null) {
+                            Text(m, color = C.Soft, fontSize = 10.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Pill("Reintentar la vista previa completa", false) { previewMsg = null; previewLevel = 0; previewError = false }
+                        }
                     }
                 }
             }

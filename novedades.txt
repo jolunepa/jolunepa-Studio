@@ -1,5 +1,5 @@
-Novedades de la versión 1.8.0:
-- Encuadre animado en el editor de vídeo: selecciona un clip y toca «Encuadre». Con el vídeo parado, mueve la imagen con un dedo y haz zoom con dos dedos en la misma vista previa.
-- Encuadra en un momento, ve a otro y vuelve a encuadrar: la app hace un movimiento suave de un punto a otro (por ejemplo, del paisaje al ave).
-- Con un solo punto el encuadre queda fijo en todo el clip.
-- Los puntos se ven como rombos ámbar en la línea de tiempo y se pueden quitar desde el panel.
+Novedades de la versión 1.8.1:
+- La vista previa del vídeo intenta mostrar siempre el montaje completo, con efectos, filtros, autozoom, fundidos, música y voz.
+- Si el móvil no puede con alguna parte, solo quita esa parte de la vista previa (por ejemplo, la música) y deja el resto, en vez de quitarlo todo.
+- El aviso de la vista previa dice qué se ha quitado; al tocarlo aparece el motivo técnico y un botón para reintentar.
+- El vídeo guardado sale siempre completo.
