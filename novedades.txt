@@ -1,2 +1,4 @@
-Novedades de la versión 1.9.1:
-- Encuadre: ahora puedes desplazar de lado a lado un vídeo o una foto horizontal dentro de un reel vertical, sin tener que hacer zoom antes. Llega hasta el borde real de la imagen, sin bordes negros.
+Novedades de la versión 1.9.2:
+- Arreglado el aviso de la vista previa «sin ajustes de volumen»: la vista previa ya no procesa el sonido por su cuenta, así que muestra el montaje completo sin avisos.
+- Los fundidos de sonido al principio y al final se oyen también en la vista previa.
+- Si hubiera algún fallo, el aviso da más detalles para arreglarlo.

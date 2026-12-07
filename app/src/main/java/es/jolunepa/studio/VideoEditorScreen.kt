@@ -170,7 +170,7 @@ fun VideoEditorScreen(
     var isPlaying by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf(false) }
     // 0 = completa; 1 sin procesar audio; 2 sin música ni voz; 3 sin efectos generales; 4 simplificada; 5 fotogramas sueltos
-    var previewLevel by remember { mutableStateOf(0) }
+    var previewLevel by remember { mutableStateOf(1) } // empieza en 1: la vista previa no procesa el sonido
     var previewMsg by remember { mutableStateOf<String?>(null) }
     var stillFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var stillPlaying by remember { mutableStateOf(false) }
@@ -246,12 +246,13 @@ fun VideoEditorScreen(
         if (level >= 5) { previewError = true; return@LaunchedEffect }
         try {
             val (w, h) = proj.outputSize(720)
-            val comp = VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 4, cut = level.coerceAtMost(3), preview = true)
+            val comp = VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 4, cut = level.coerceIn(1, 3), preview = true)
             val p = CompositionPlayer.Builder(ctx).build()
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
                     val cause = generateSequence(error as Throwable) { it.cause }.last()
-                    previewMsg = listOfNotNull(previewMsg, "[$level] ${error.errorCodeName}: ${cause.javaClass.simpleName} ${cause.message ?: ""}".take(200)).joinToString("\n")
+                    val where = cause.stackTrace.take(3).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+                    previewMsg = listOfNotNull(previewMsg, "[$level] ${error.errorCodeName}: ${cause.javaClass.simpleName} ${cause.message ?: ""} @ $where".take(320)).joinToString("\n")
                     if (previewLevel == level) previewLevel = level + 1
                 }
             })
@@ -260,7 +261,7 @@ fun VideoEditorScreen(
             p.prepare()
             p.seekTo(pos.coerceIn(0, proj.totalUs / 1000))
             p.playWhenReady = wasPlaying
-            previewError = level > 0
+            previewError = level > 1
             player = p
         } catch (e: Throwable) {
             previewMsg = listOfNotNull(previewMsg, "[$level] ${e.javaClass.simpleName}: ${e.message ?: ""}".take(200)).joinToString("\n")
@@ -395,6 +396,23 @@ fun VideoEditorScreen(
         }
     }
     DisposableEffect(Unit) { onDispose { sideAudio?.release() } }
+
+    // Fundidos de sonido al principio y al final, imitados con el volumen del reproductor.
+    LaunchedEffect(player) {
+        val p = player ?: return@LaunchedEffect
+        while (isActive) {
+            if (!recording) {
+                val proj = st.project
+                val t = st.positionMs * 1000
+                val total = proj.totalUs
+                var g = 1f
+                if (proj.audioFadeIn && t < 1_500_000) g *= (t / 1_500_000f).coerceIn(0f, 1f)
+                if (proj.audioFadeOut && t > total - 1_500_000) g *= ((total - t) / 1_500_000f).coerceIn(0f, 1f)
+                if (kotlin.math.abs(p.volume - g) > 0.01f) runCatching { p.volume = g }
+            }
+            delay(80)
+        }
+    }
 
     fun stopRecording() {
         val r = recorderHolder[0] ?: return
@@ -745,7 +763,7 @@ fun VideoEditorScreen(
                         Text("Grabando ${fmtMs(recElapsed)}", color = Color.White, fontSize = 13.sp)
                     }
                 }
-                if (previewError && previewLevel != 2) {
+                if (previewError && previewLevel > 2) {
                     var showDetail by remember { mutableStateOf(false) }
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC173404)).clickable { showDetail = !showDetail }.padding(6.dp),
@@ -764,7 +782,7 @@ fun VideoEditorScreen(
                         if (showDetail && m != null) {
                             Text(m, color = C.Soft, fontSize = 10.sp)
                             Spacer(Modifier.height(4.dp))
-                            Pill("Reintentar la vista previa completa", false) { previewMsg = null; previewLevel = 0; previewError = false }
+                            Pill("Reintentar la vista previa completa", false) { previewMsg = null; previewLevel = 1; previewError = false }
                         }
                     }
                 }
