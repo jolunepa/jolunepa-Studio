@@ -4,7 +4,9 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Camera
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -161,13 +164,26 @@ fun LayerCommon(st: EditorState, s: Layer) {
 
 // ---------------- Firma e imágenes ----------------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Thumb(file: File, modifier: Modifier, onClick: () -> Unit) {
+private fun Thumb(file: File, modifier: Modifier, deleting: Boolean = false, onLongClick: () -> Unit = {}, onClick: () -> Unit) {
     val bmp by produceState<ImageBitmap?>(null, file.absolutePath) {
         value = withContext(Dispatchers.IO) { Imaging.decodeFile(file.absolutePath, 500)?.asImageBitmap() }
     }
-    CheckerBox(modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)) {
-        bmp?.let { Image(it, null, Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit) }
+    Box(modifier) {
+        CheckerBox(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
+                .then(if (deleting) Modifier.border(2.dp, C.Danger, RoundedCornerShape(10.dp)) else Modifier)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        ) {
+            bmp?.let { Image(it, null, Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit) }
+        }
+        if (deleting) {
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(C.Danger),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Outlined.Close, "Borrar", tint = Color.White, modifier = Modifier.size(15.dp)) }
+        }
     }
 }
 
@@ -184,15 +200,21 @@ fun FirmaPanel(st: EditorState) {
         stickers = Store.stickers(ctx)
         st.addLayer(Layer(type = LayerType.IMAGE, name = "Imagen", path = f.absolutePath, size = 0.25f, y = 0.5f))
     }
+    var manage by remember { mutableStateOf(false) }
+    var toDelete by remember { mutableStateOf<File?>(null) }
     PanelColumn {
-        SubTitle("Mis firmas · toca una para ponerla")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SubTitle(if (manage) "Toca la que quieras borrar" else "Mis firmas · toca una para ponerla", Modifier.weight(1f))
+            Pill(if (manage) "Listo" else "Borrar", manage) { manage = !manage }
+        }
         Spacer(Modifier.height(6.dp))
         if (firmas.isEmpty()) Hint("Aún no tienes firmas. Importa un PNG con tu firma o tu logo.")
         firmas.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
                 row.forEach { f ->
-                    Thumb(f, Modifier.weight(1f).height(64.dp)) {
-                        st.addLayer(Layer(type = LayerType.IMAGE, name = "Firma", path = f.absolutePath, size = 0.38f, y = 0.86f))
+                    Thumb(f, Modifier.weight(1f).height(64.dp), deleting = manage, onLongClick = { toDelete = f }) {
+                        if (manage) toDelete = f
+                        else st.addLayer(Layer(type = LayerType.IMAGE, name = "Firma", path = f.absolutePath, size = 0.38f, y = 0.86f))
                     }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -205,14 +227,31 @@ fun FirmaPanel(st: EditorState) {
         if (stickers.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(stickers, key = { it.absolutePath }) { f ->
-                    Thumb(f, Modifier.size(64.dp)) {
-                        st.addLayer(Layer(type = LayerType.IMAGE, name = "Imagen", path = f.absolutePath, size = 0.25f, y = 0.5f))
+                    Thumb(f, Modifier.size(64.dp), deleting = manage, onLongClick = { toDelete = f }) {
+                        if (manage) toDelete = f
+                        else st.addLayer(Layer(type = LayerType.IMAGE, name = "Imagen", path = f.absolutePath, size = 0.25f, y = 0.5f))
                     }
                 }
             }
             Spacer(Modifier.height(8.dp))
         }
         SmallAction("Importar imagen o sticker", Icons.Outlined.AddPhotoAlternate) { importSticker() }
+        Spacer(Modifier.height(8.dp))
+        Hint("Para borrar firmas o imágenes guardadas, pulsa «Borrar» arriba o mantén el dedo sobre una.")
+    }
+    toDelete?.let { f ->
+        val isFirma = f.parentFile?.name == "firmas"
+        ConfirmDialog(
+            if (isFirma) "¿Borrar esta firma de tu lista?" else "¿Borrar esta imagen de tu lista?\nLas fotos ya guardadas no cambian.",
+            "Borrar",
+            onDismiss = { toDelete = null },
+        ) {
+            f.delete()
+            firmas = Store.firmas(ctx)
+            stickers = Store.stickers(ctx)
+            if (firmas.isEmpty() && stickers.isEmpty()) manage = false
+            toDelete = null
+        }
     }
 }
 

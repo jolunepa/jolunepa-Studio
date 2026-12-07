@@ -1,8 +1,2 @@
-Primera versión de jolunepa Studio:
-- Editor por capas: mueve, gira y cambia de tamaño con los dedos
-- Mis firmas: importa tu firma en PNG, quita el fondo y usa el modo Auto
-- Texto con sombra, contorno, curva y fuentes
-- Ajustes de brillo, contraste y saturación
-- Formatos para redes: original, 1:1, 4:5 y 9:16
-- Guardar a resolución completa conservando los datos EXIF
-- Plantillas y varias fotos a la vez
+Novedades de la versión 1.0.1:
+- Ahora puedes borrar las firmas, imágenes y stickers guardados que ya no quieras: en la pestaña Firma pulsa «Borrar» y toca los que sobran, o mantén el dedo sobre uno.
