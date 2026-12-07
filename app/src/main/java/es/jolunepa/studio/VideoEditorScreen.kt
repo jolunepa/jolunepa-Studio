@@ -483,7 +483,7 @@ private fun VideoPreview(st: VideoState, surfaceView: SurfaceView, showSafe: Boo
                 Modifier.fillMaxSize().pointerInput(wDp, hDp) {
                     val W = size.width.toFloat()
                     val H = size.height.toFloat()
-                    layerGestures(ctx, st, W, H) { it.activeAt(st.positionMs) }
+                    layerGestures(ctx, st, W, H, isActive = { it.activeAt(st.positionMs) }, onDragging = { st.draggingLayer = it })
                 },
             ) {
                 val W = size.width
@@ -512,7 +512,7 @@ private fun VideoPreview(st: VideoState, surfaceView: SurfaceView, showSafe: Boo
                         nc.restore()
                     }
                 }
-                if (showSafe && st.project.preset.safeZones) {
+                if (showSafe && st.draggingLayer && st.project.preset.safeZones) {
                     val z = Color(0x40E24B4A)
                     drawRect(z, Offset(0f, 0f), Size(W, H * 0.13f))
                     drawRect(z, Offset(0f, H * 0.78f), Size(W, H * 0.22f))
@@ -696,9 +696,9 @@ private fun FormatPanel(st: VideoState, showSafe: Boolean, onSafe: (Boolean) -> 
         }
         if (st.project.preset.safeZones) {
             Spacer(Modifier.height(8.dp))
-            Pill(if (showSafe) "✓ Ver zonas tapadas por la app" else "Ver zonas tapadas por la app", showSafe) { onSafe(!showSafe) }
+            Pill(if (showSafe) "✓ Avisar de las zonas tapadas" else "Avisar de las zonas tapadas", showSafe) { onSafe(!showSafe) }
             Text(
-                "Las zonas rojas son aproximadas: ahí suelen ir los botones, el nombre y el texto de la publicación. Mejor no poner la firma ahí.",
+                "Mientras mueves la firma, un texto o un emoji con el dedo, se marcan en rojo las zonas donde suelen ir los botones, el nombre y el texto de la publicación. No salen en el vídeo guardado.",
                 color = C.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
             )
         }

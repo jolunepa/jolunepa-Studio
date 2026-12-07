@@ -1,8 +1,2 @@
-Novedades de la versión 1.2.0 — Nuevo editor de vídeo, estilo CapCut y VN:
-- Línea de tiempo con pistas: vídeo con sus fotogramas, firma, textos, emojis y música, cada uno con su color.
-- La línea de reproducción queda fija en el centro: desliza el vídeo con el dedo y pellizca para acercar o alejar.
-- Recorta arrastrando los bordes ámbar del clip; alarga o acorta cuándo sale un texto o emoji arrastrando su barra.
-- Toca un clip, un texto o la música y aparecen sus herramientas: dividir, velocidad, volumen, girar, mover, duplicar, borrar, «desde aquí» y «hasta aquí»…
-- Botón ⇄ entre clips para poner un fundido.
-- Arriba eliges el formato (Instagram, TikTok, YouTube…) y la calidad (720p, 1080p, 4K).
-- Textos y emojis nuevos aparecen donde estás, durante 4 segundos; la firma, todo el vídeo.
+Novedades de la versión 1.2.1:
+- Las franjas rojas de las zonas tapadas por TikTok, Reels o Shorts ya solo aparecen mientras mueves la firma, un texto o un emoji con el dedo. Nunca salen en el vídeo guardado.

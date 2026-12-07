@@ -19,6 +19,8 @@ class VideoState : LayerHost {
     var lumMap: Bitmap? by mutableStateOf(null)
     var dirty by mutableStateOf(false)
     var quality by mutableStateOf(1080)
+    /** Se está moviendo una firma, texto o emoji con el dedo. */
+    var draggingLayer by mutableStateOf(false)
     /** Mientras se arrastra la línea de tiempo no se lee la posición del reproductor. */
     var scrubbing = false
 

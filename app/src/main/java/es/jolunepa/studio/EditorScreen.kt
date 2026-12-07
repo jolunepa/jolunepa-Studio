@@ -377,6 +377,7 @@ private fun PreviewCanvas(st: EditorState, ru: RetouchUi, tab: Tab, onRetouchStr
 
 suspend fun androidx.compose.ui.input.pointer.PointerInputScope.layerGestures(
     ctx: android.content.Context, st: LayerHost, W: Float, H: Float, isActive: (Layer) -> Boolean = { true },
+    onDragging: (Boolean) -> Unit = {},
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -396,7 +397,7 @@ suspend fun androidx.compose.ui.input.pointer.PointerInputScope.layerGestures(
             moved += pan.getDistance()
             val multi = last.changes.count { it.pressed } > 1
             if (target != null && (hit != null || multi) && (pan != Offset.Zero || zoom != 1f || rot != 0f)) {
-                if (!pushed) { st.pushHistory(); pushed = true }
+                if (!pushed) { st.pushHistory(); pushed = true; onDragging(true) }
                 st.updateLayer(target) {
                     it.copy(
                         x = (it.x + pan.x / W).coerceIn(-0.2f, 1.2f),
@@ -408,6 +409,7 @@ suspend fun androidx.compose.ui.input.pointer.PointerInputScope.layerGestures(
                 last.changes.forEach { if (it.positionChange() != Offset.Zero) it.consume() }
             }
         } while (last.changes.any { it.pressed })
+        if (pushed) onDragging(false)
         if (hit == null && moved < 12f) st.selectedId = null
     }
 }
