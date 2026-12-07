@@ -1,9 +1,8 @@
-Novedades de la versión 1.1.0 — ¡Llega el editor de vídeo!
-- Junta vídeos y fotos en un mismo vídeo, reordénalos, recórtalos y divídelos.
-- Velocidad de 0,25× (cámara lenta) a 4×, girar y voltear.
-- Volumen de cada clip, quitar el sonido y música de fondo desde tus audios, con fundidos.
-- Firma, textos, emojis y stickers encima del vídeo, eligiendo desde qué segundo hasta cuál aparecen.
-- Filtros (cálido, frío, blanco y negro, vintage, intenso), brillo, contraste, saturación y fundido a negro.
-- Formatos para Instagram (Reels, publicación, cuadrado), TikTok, YouTube, YouTube Shorts, Facebook y WhatsApp, con zonas tapadas por la app marcadas.
-- Guardar en 720p, 1080p o 4K, y firmar varios vídeos a la vez con una plantilla.
-- En fotos: botones para redes al recortar y calidad «Redes · 1080 ancho» al guardar.
+Novedades de la versión 1.2.0 — Nuevo editor de vídeo, estilo CapCut y VN:
+- Línea de tiempo con pistas: vídeo con sus fotogramas, firma, textos, emojis y música, cada uno con su color.
+- La línea de reproducción queda fija en el centro: desliza el vídeo con el dedo y pellizca para acercar o alejar.
+- Recorta arrastrando los bordes ámbar del clip; alarga o acorta cuándo sale un texto o emoji arrastrando su barra.
+- Toca un clip, un texto o la música y aparecen sus herramientas: dividir, velocidad, volumen, girar, mover, duplicar, borrar, «desde aquí» y «hasta aquí»…
+- Botón ⇄ entre clips para poner un fundido.
+- Arriba eliges el formato (Instagram, TikTok, YouTube…) y la calidad (720p, 1080p, 4K).
+- Textos y emojis nuevos aparecen donde estás, durante 4 segundos; la firma, todo el vídeo.

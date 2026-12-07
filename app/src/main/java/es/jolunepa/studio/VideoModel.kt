@@ -18,6 +18,8 @@ data class Clip(
     val muted: Boolean = false,
     val rotation: Int = 0,
     val flip: Boolean = false,
+    /** Fundido a negro al pasar al clip siguiente. */
+    val transitionAfter: Boolean = false,
 ) {
     /** Lo que dura en el vídeo final. */
     val outDurationUs: Long

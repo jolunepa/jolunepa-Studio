@@ -110,13 +110,23 @@ class ConstantSpeed(private val speed: Float) : SpeedProvider {
     override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
 }
 
-/** Fundido a negro al principio y al final. */
-class FadeMatrix(private val totalUs: Long, private val fadeIn: Boolean, private val fadeOut: Boolean) : RgbMatrix {
+/** Fundido a negro al principio, al final y en las transiciones entre clips. */
+class FadeMatrix(
+    private val totalUs: Long,
+    private val fadeIn: Boolean,
+    private val fadeOut: Boolean,
+    private val boundariesUs: List<Long> = emptyList(),
+) : RgbMatrix {
     private val fadeUs = 800_000L
+    private val dipUs = 450_000L
     override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
         var f = 1f
         if (fadeIn && presentationTimeUs < fadeUs) f = presentationTimeUs.toFloat() / fadeUs
         if (fadeOut && presentationTimeUs > totalUs - fadeUs) f = minOf(f, ((totalUs - presentationTimeUs).toFloat() / fadeUs))
+        for (b in boundariesUs) {
+            val d = abs(presentationTimeUs - b)
+            if (d < dipUs) f = minOf(f, d.toFloat() / dipUs)
+        }
         f = f.coerceIn(0f, 1f)
         return floatArrayOf(
             f, 0f, 0f, 0f,
@@ -280,7 +290,10 @@ object VideoEngine {
         val total = p.totalUs
         val compVideo = mutableListOf<Effect>()
         compVideo.addAll(filterEffects(p))
-        if (p.videoFadeIn || p.videoFadeOut) compVideo.add(FadeMatrix(total, p.videoFadeIn, p.videoFadeOut))
+        val boundaries = p.clips.indices.filter { it < p.clips.size - 1 && p.clips[it].transitionAfter }.map { p.clipStartUs(it + 1) }
+        if (p.videoFadeIn || p.videoFadeOut || boundaries.isNotEmpty()) {
+            compVideo.add(FadeMatrix(total, p.videoFadeIn, p.videoFadeOut, boundaries))
+        }
         if (overlays.isNotEmpty()) compVideo.add(OverlayEffect(overlays))
         if (fps30) compVideo.add(FrameDropEffect.createDefaultFrameDropEffect(30f))
         val compAudio = mutableListOf<AudioProcessor>()

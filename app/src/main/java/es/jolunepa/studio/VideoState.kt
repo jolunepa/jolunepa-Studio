@@ -18,6 +18,9 @@ class VideoState : LayerHost {
     var positionMs by mutableLongStateOf(0L)
     var lumMap: Bitmap? by mutableStateOf(null)
     var dirty by mutableStateOf(false)
+    var quality by mutableStateOf(1080)
+    /** Mientras se arrastra la línea de tiempo no se lee la posición del reproductor. */
+    var scrubbing = false
 
     override val selected: Layer? get() = layers.firstOrNull { it.id == selectedId }
     val selectedClip: Clip? get() = project.clips.firstOrNull { it.id == selectedClipId }
@@ -105,8 +108,15 @@ class VideoState : LayerHost {
 
     override fun addLayer(l: Layer) {
         pushHistory()
-        layers.add(l)
-        selectedId = l.id
+        val total = project.totalUs / 1000
+        // La firma sale todo el vídeo; textos y emojis, unos segundos desde donde estás.
+        val placed = if (l.name != "Firma" && l.startMs == 0L && l.endMs < 0 && total > 0) {
+            val start = positionMs.coerceIn(0, (total - 500).coerceAtLeast(0))
+            val end = start + 4000
+            l.copy(startMs = start, endMs = if (end >= total - 100) -1 else end)
+        } else l
+        layers.add(placed)
+        selectedId = placed.id
     }
 
     override fun removeLayer(id: Long) {
