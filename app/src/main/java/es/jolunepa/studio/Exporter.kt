@@ -97,13 +97,22 @@ object Exporter {
         val lumMap = Bitmap.createScaledBitmap(out, 256, max(1, 256 * oh / ow), true)
         LayerRender.drawAll(ctx, canvas, ow.toFloat(), oh.toFloat(), layers) { Imaging.averageLum(lumMap, it) }
         lumMap.recycle()
-        val result = save(ctx, out, opts.png)
+        // Primero se guarda en un archivo temporal, se le ponen los datos EXIF y luego se copia a la galería.
+        val tmp = java.io.File(ctx.cacheDir, "foto_${System.currentTimeMillis()}.${if (opts.png) "png" else "jpg"}")
+        java.io.FileOutputStream(tmp).use {
+            if (!out.compress(if (opts.png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (opts.png) 100 else 95, it)) {
+                throw IllegalStateException("No se ha podido comprimir la foto")
+            }
+        }
         out.recycle()
-        if (!opts.png && opts.keepExif) copyExif(ctx, uri, result)
+        if (!opts.png && opts.keepExif) copyExif(ctx, uri, tmp)
+        val result = save(ctx, tmp, opts.png)
+        tmp.delete()
         return result
     }
 
-    private fun save(ctx: Context, bmp: Bitmap, png: Boolean): Uri {
+    private fun save(ctx: Context, file: java.io.File, png: Boolean): Uri {
+        if (file.length() <= 0) throw IllegalStateException("La foto ha salido vacía")
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         val name = "jolunepa_studio_$stamp.${if (png) "png" else "jpg"}"
         val values = ContentValues().apply {
@@ -114,26 +123,29 @@ object Exporter {
         }
         val resolver = ctx.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("No se ha podido crear el archivo")
-        resolver.openOutputStream(uri)!!.use {
-            bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (png) 100 else 95, it)
+            ?: throw IllegalStateException("No se ha podido crear el archivo en la galería")
+        try {
+            resolver.openOutputStream(uri)!!.use { o -> file.inputStream().use { it.copyTo(o) } }
+            val size = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
+            if (size <= 0) throw IllegalStateException("El archivo guardado está vacío")
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw e
         }
-        values.clear()
-        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
         return uri
     }
 
-    private fun copyExif(ctx: Context, src: Uri, dst: Uri) {
+    private fun copyExif(ctx: Context, src: Uri, dst: java.io.File) {
         runCatching {
             val from = readExif(ctx, src) ?: return
-            ctx.contentResolver.openFileDescriptor(dst, "rw")?.use { pfd ->
-                val to = ExifInterface(pfd.fileDescriptor)
-                exifTags.forEach { t -> from.getAttribute(t)?.let { v -> to.setAttribute(t, v) } }
-                to.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
-                to.setAttribute(ExifInterface.TAG_SOFTWARE, "jolunepa Studio")
-                to.saveAttributes()
-            }
+            val to = ExifInterface(dst.absolutePath)
+            exifTags.forEach { t -> from.getAttribute(t)?.let { v -> runCatching { to.setAttribute(t, v) } } }
+            to.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            to.setAttribute(ExifInterface.TAG_SOFTWARE, "jolunepa Studio")
+            to.saveAttributes()
         }
     }
 }

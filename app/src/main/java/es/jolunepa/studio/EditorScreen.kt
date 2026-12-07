@@ -510,8 +510,19 @@ fun SaveDialog(st: EditorState, onDismiss: () -> Unit, onFinished: () -> Unit) {
         if (res != null) {
             Text("Foto guardada", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(6.dp))
-            Text("Está en Imágenes › jolunepa Studio.", color = C.Soft, fontSize = 14.sp)
+            Text(
+                "Está en la galería, en el álbum «jolunepa Studio». Si conservas los datos EXIF, la galería la coloca en la fecha en que hiciste la foto, no en la de hoy.",
+                color = C.Soft, fontSize = 14.sp, lineHeight = 20.sp,
+            )
             Spacer(Modifier.height(16.dp))
+            AmberButton("Ver la foto", modifier = Modifier.fillMaxWidth()) {
+                val i = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(res, if (png) "image/png" else "image/jpeg")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching { ctx.startActivity(i) }
+            }
+            Spacer(Modifier.height(8.dp))
             SoftButton("Compartir", modifier = Modifier.fillMaxWidth(), bg = C.Card2) {
                 val i = Intent(Intent.ACTION_SEND).apply {
                     type = if (png) "image/png" else "image/jpeg"

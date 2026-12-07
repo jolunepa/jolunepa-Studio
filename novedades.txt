@@ -1,5 +1,4 @@
-Novedades de la versión 1.4.0:
-- Línea de tiempo más clara: cada pista con su franja, regla con segundos, el tiempo exacto sobre la línea ámbar y las pistas vacías con su «+ Añadir» (subtítulos, voz y música).
-- Superponer: pon un vídeo encima de otro, en una ventana que mueves, giras y cambias de tamaño con los dedos. (En pruebas: si algún móvil no puede, se guarda sin la superposición y te avisa.)
-- Autozoom en cada clip: acercar, alejar o desplazarse; ideal para reels con fotos.
-- Efectos por clip: viñeta, desenfoque, sepia, blanco y negro, espejo, zoom de golpe, pulso y parpadeo. Se pueden aplicar a todos los clips a la vez.
+Novedades de la versión 1.4.1:
+- Guardado de fotos más seguro: la foto se prepara completa (con sus datos EXIF) antes de pasarla a la galería, y si algo falla te avisa en lugar de dejar un archivo vacío.
+- Al guardar, botón «Ver la foto» para abrirla directamente.
+- Recuerda: las fotos están en el álbum «jolunepa Studio». Si conservas los datos EXIF, la galería las coloca en la fecha en que se hizo la foto.
