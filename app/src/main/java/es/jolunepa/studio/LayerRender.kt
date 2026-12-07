@@ -97,7 +97,15 @@ object LayerRender {
             val tw = lines.maxOf { p.measureText(it) }
             val lh = p.fontSpacing
             val extraCurve = abs(l.curve) * tw * 0.35f
-            (tw / 2f + 4f) to (lh * lines.size / 2f + extraCurve / 2f + 4f)
+            val ts = p.textSize
+            var hw = tw / 2f + 4f
+            var hh = lh * lines.size / 2f + extraCurve / 2f + 4f
+            if (l.curve == 0f) when (l.bgStyle) {
+                1, 4, 5 -> { hw += ts * 0.4f; hh += ts * 0.22f }
+                2 -> { hw = w * 1.05f; hh += ts * 0.22f }
+                3 -> { hw += ts * 0.4f; hh += ts * 0.75f }
+            }
+            hw to hh
         } else {
             val bmp = LayerBitmaps.get(ctx, l.path)
             val dw = l.size * w
@@ -202,10 +210,49 @@ object LayerRender {
             c.drawTextOnPath(text, path, len / 2f, vOff, fill)
             return
         }
+        if (l.bgStyle != 0) drawBackground(c, l, fill, lines, startY, lh, alpha, w)
         lines.forEachIndexed { i, line ->
             val y = startY + i * lh
             stroke?.let { c.drawText(line, 0f, y, it) }
             c.drawText(line, 0f, y, fill)
+        }
+    }
+
+    /** Fondo detrás del texto: caja, banda, bocadillo, etiqueta o marcador. */
+    private fun drawBackground(c: Canvas, l: Layer, fill: Paint, lines: List<String>, startY: Float, lh: Float, alpha: Int, w: Float) {
+        val ts = fill.textSize
+        val fm = fill.fontMetrics
+        val tw = lines.maxOf { fill.measureText(it) }
+        val top = startY + fm.ascent
+        val bottom = startY + (lines.size - 1) * lh + fm.descent
+        val padX = ts * 0.4f
+        val padY = ts * 0.2f
+        val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(l.bgColor, (alpha * l.bgOpacity.coerceIn(0f, 1f)).toInt())
+        }
+        when (l.bgStyle) {
+            1 -> c.drawRoundRect(RectF(-tw / 2 - padX, top - padY, tw / 2 + padX, bottom + padY), ts * 0.25f, ts * 0.25f, bp)
+            2 -> c.drawRect(-w * 2, top - padY, w * 2, bottom + padY, bp)
+            3 -> {
+                val r = RectF(-tw / 2 - padX, top - padY, tw / 2 + padX, bottom + padY)
+                c.drawRoundRect(r, ts * 0.5f, ts * 0.5f, bp)
+                val tail = Path()
+                val tx = -tw / 4
+                tail.moveTo(tx, r.bottom - 1)
+                tail.lineTo(tx + ts * 0.45f, r.bottom - 1)
+                tail.lineTo(tx - ts * 0.15f, r.bottom + ts * 0.5f)
+                tail.close()
+                c.drawPath(tail, bp)
+            }
+            4 -> {
+                val r = RectF(-tw / 2 - padX * 1.3f, top - padY, tw / 2 + padX * 1.3f, bottom + padY)
+                c.drawRoundRect(r, r.height() / 2, r.height() / 2, bp)
+            }
+            5 -> lines.forEachIndexed { i, line ->
+                val y = startY + i * lh
+                val lw = fill.measureText(line)
+                c.drawRoundRect(RectF(-lw / 2 - ts * 0.12f, y - ts * 0.42f, lw / 2 + ts * 0.12f, y + ts * 0.14f), ts * 0.08f, ts * 0.08f, bp)
+            }
         }
     }
 }

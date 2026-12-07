@@ -1,6 +1,12 @@
 package es.jolunepa.studio
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaRecorder
+import android.os.Build
+import androidx.core.content.ContextCompat
+import java.io.File
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.view.SurfaceView
@@ -36,6 +42,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Expand
@@ -117,6 +125,8 @@ enum class VPanel(val title: String) {
     FILTER("Filtros"),
     FORMAT("Formato"),
     LAYERS("Capas"),
+    SUBS("Subtítulos"),
+    VOICE("Volumen de la voz"),
 }
 
 private data class VTool(val label: String, val icon: ImageVector, val accent: Boolean = false, val onClick: () -> Unit)
@@ -167,7 +177,7 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
         if (proj.clips.isEmpty()) return@LaunchedEffect
         try {
             val (w, h) = proj.outputSize(720)
-            val comp = VideoEngine.buildComposition(proj, w, h, emptyList(), false)
+            val comp = VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false)
             val p = CompositionPlayer.Builder(ctx).build()
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
@@ -205,6 +215,7 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
     }
 
     fun clearSelection() {
+        st.selectedVoiceId = null
         st.selectedClipId = null
         st.selectedId = null
         musicSelected = false
@@ -213,9 +224,99 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
     BackHandler {
         when {
             panel != null -> panel = null
-            st.selectedClipId != null || st.selectedId != null || musicSelected -> clearSelection()
+            st.selectedClipId != null || st.selectedId != null || musicSelected || st.selectedVoiceId != null -> clearSelection()
             st.dirty -> askExit = true
             else -> onClose()
+        }
+    }
+
+    // ---- Voz en off ----
+    var recording by remember { mutableStateOf(false) }
+    var countdown by remember { mutableStateOf(0) }
+    var recElapsed by remember { mutableStateOf(0L) }
+    val recorderHolder = remember { arrayOfNulls<MediaRecorder>(1) }
+    var recFile by remember { mutableStateOf<File?>(null) }
+    var recStart by remember { mutableStateOf(0L) }
+
+    fun stopRecording() {
+        val r = recorderHolder[0] ?: return
+        recorderHolder[0] = null
+        runCatching { r.stop() }
+        r.release()
+        player?.pause()
+        player?.volume = 1f
+        recording = false
+        val f = recFile ?: return
+        scope.launch {
+            val dur = withContext(Dispatchers.IO) { VideoEngine.audioDurationUs(f.absolutePath) }
+            if (dur < 300_000) {
+                Toast.makeText(ctx, "La grabación es demasiado corta", Toast.LENGTH_SHORT).show()
+                f.delete()
+                return@launch
+            }
+            val v = VoiceClip(path = f.absolutePath, startMs = recStart, durationUs = dur)
+            st.change { it.copy(voices = it.voices + v) }
+            clearSelection()
+            st.selectedVoiceId = v.id
+        }
+    }
+
+    fun beginRecording() {
+        if (recording || countdown > 0) return
+        scope.launch {
+            panel = null
+            clearSelection()
+            player?.pause()
+            for (i in 3 downTo 1) { countdown = i; delay(1000) }
+            countdown = 0
+            val dir = File(ctx.filesDir, "voces").apply { mkdirs() }
+            val f = File(dir, "voz_${System.currentTimeMillis()}.m4a")
+            val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()
+            try {
+                r.setAudioSource(MediaRecorder.AudioSource.MIC)
+                r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                r.setAudioSamplingRate(44100)
+                r.setAudioChannels(1)
+                r.setAudioEncodingBitRate(128000)
+                r.setOutputFile(f.absolutePath)
+                r.prepare()
+                r.start()
+            } catch (e: Exception) {
+                r.release()
+                Toast.makeText(ctx, "No se ha podido usar el micrófono", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            recorderHolder[0] = r
+            recFile = f
+            recStart = st.positionMs
+            recording = true
+            player?.let { it.volume = 0f; it.play() }
+            val t0 = System.currentTimeMillis()
+            while (recording) {
+                recElapsed = System.currentTimeMillis() - t0
+                if (player != null && st.positionMs >= st.project.totalUs / 1000 - 120) {
+                    stopRecording()
+                    break
+                }
+                delay(100)
+            }
+        }
+    }
+
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) beginRecording() else Toast.makeText(ctx, "Sin permiso del micrófono no se puede grabar la voz", Toast.LENGTH_LONG).show()
+    }
+
+    fun startVoice() {
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) beginRecording()
+        else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            recorderHolder[0]?.let { runCatching { it.stop() }; it.release() }
+            recorderHolder[0] = null
         }
     }
 
@@ -288,6 +389,21 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                 }
             } else {
                 VideoPreview(st, surfaceView, showSafe)
+                if (countdown > 0) {
+                    Box(Modifier.size(120.dp).clip(RoundedCornerShape(60.dp)).background(Color(0xAA000000)), contentAlignment = Alignment.Center) {
+                        Text("$countdown", color = C.Amber, fontSize = 60.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                if (recording) {
+                    Row(
+                        Modifier.align(Alignment.TopCenter).padding(8.dp).clip(RoundedCornerShape(50)).background(Color(0xCC000000)).padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFFE24B4A)))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Grabando ${fmtMs(recElapsed)}", color = Color.White, fontSize = 13.sp)
+                    }
+                }
                 if (previewError) {
                     Text(
                         "La vista previa no está disponible en este móvil, pero puedes seguir editando y guardar.",
@@ -300,7 +416,18 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
 
         // Controles de reproducción
         val totalMs = st.project.totalUs / 1000
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (recording) {
+            Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFE24B4A)).clickable { stopRecording() }.padding(horizontal = 22.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(14.dp).background(Color.White))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Parar grabación", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        } else Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${fmtMs(st.positionMs)} / ${fmtMs(totalMs)}", color = C.Soft, fontSize = 12.sp, modifier = Modifier.weight(1f))
             IconBtn(Icons.Outlined.SkipPrevious, "Anterior") { jump(false) }
             Box(
@@ -329,7 +456,9 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                         VPanel.SPEED -> SpeedPanel(st)
                         VPanel.VOLUME -> VolumePanel(st)
                         VPanel.DURATION -> DurationPanel(st)
-                        VPanel.SOUND -> SoundPanel(st)
+                        VPanel.SOUND -> SoundPanel(st) { startVoice() }
+                        VPanel.SUBS -> SubtitlesPanel(st) { ms -> seek(ms) }
+                        VPanel.VOICE -> VoicePanel(st)
                         VPanel.TEXT -> TextPanel(st)
                         VPanel.FIRMA -> FirmaPanel(st)
                         VPanel.EMOJI -> EmojiPanel(st)
@@ -357,6 +486,9 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                                 st.updateClip(c.id) { it.copy(transitionAfter = !it.transitionAfter) }
                                 Toast.makeText(ctx, if (!c.transitionAfter) "Fundido entre clips activado" else "Fundido quitado", Toast.LENGTH_SHORT).show()
                             }
+                            is TlHit.VoiceBody -> { clearSelection(); st.selectedVoiceId = hit.id }
+                            is TlHit.VoiceStart -> { clearSelection(); st.selectedVoiceId = hit.id }
+                            is TlHit.VoiceEnd -> { clearSelection(); st.selectedVoiceId = hit.id }
                             TlHit.MusicBar -> { clearSelection(); musicSelected = true }
                             TlHit.Empty -> clearSelection()
                         }
@@ -366,6 +498,7 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
             // Barra de herramientas según lo seleccionado
             val clip = st.selectedClip
             val layer = st.selected
+            val voice = st.selectedVoice
             val tools: List<VTool> = when {
                 clip != null -> listOfNotNull(
                     VTool("Dividir", Icons.Outlined.ContentCut, accent = true) {
@@ -398,6 +531,14 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                     VTool("Duplicar", Icons.Outlined.ContentCopy) { st.addLayer(layer.copy(id = newId(), y = (layer.y - 0.05f).coerceAtLeast(0f))) },
                     VTool("Borrar", Icons.Outlined.Delete) { st.removeLayer(layer.id) },
                 )
+                voice != null -> listOf(
+                    VTool("Volumen", Icons.AutoMirrored.Outlined.VolumeUp, accent = true) { panel = VPanel.VOICE },
+                    VTool("Mover aquí", Icons.Outlined.FirstPage) {
+                        st.pushHistory(); st.updateVoice(voice.id) { it.copy(startMs = st.positionMs) }
+                    },
+                    VTool("Grabar otra", Icons.Outlined.Mic) { startVoice() },
+                    VTool("Borrar", Icons.Outlined.Delete) { st.removeVoice(voice.id) },
+                )
                 musicSelected -> listOf(
                     VTool("Volumen", Icons.AutoMirrored.Outlined.VolumeUp, accent = true) { panel = VPanel.SOUND },
                     VTool("Cambiar", Icons.Outlined.MusicNote) { panel = VPanel.SOUND },
@@ -408,7 +549,9 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                     VTool("Añadir", Icons.Outlined.AddCircleOutline) {
                         addClips.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     },
+                    VTool("Voz", Icons.Outlined.Mic) { startVoice() },
                     VTool("Audio", Icons.Outlined.MusicNote) { panel = VPanel.SOUND },
+                    VTool("Subtítulos", Icons.Outlined.Subtitles) { panel = VPanel.SUBS },
                     VTool("Texto", Icons.Outlined.TextFields) { panel = VPanel.TEXT },
                     VTool("Firma", Icons.Outlined.Draw) { panel = VPanel.FIRMA },
                     VTool("Emojis", Icons.Outlined.EmojiEmotions) { panel = VPanel.EMOJI },
@@ -418,7 +561,7 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                 )
             }
             Row(Modifier.fillMaxWidth().background(C.Bg).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (clip != null || layer != null || musicSelected) {
+                if (clip != null || layer != null || musicSelected || voice != null) {
                     Column(
                         Modifier.clickable { clearSelection() }.padding(horizontal = 10.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -427,7 +570,8 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                         Text(
                             when {
                                 clip != null -> "Clip ${st.project.clips.indexOfFirst { it.id == clip.id } + 1}"
-                                layer != null -> if (layer.type == LayerType.TEXT) "Texto" else "Capa"
+                                layer != null -> if (layer.isSubtitle) "Subtítulo" else if (layer.type == LayerType.TEXT) "Texto" else "Capa"
+                                voice != null -> "Voz"
                                 else -> "Música"
                             },
                             color = C.AmberLight, fontSize = 10.sp,
@@ -590,7 +734,7 @@ private fun DurationPanel(st: VideoState) {
 }
 
 @Composable
-private fun SoundPanel(st: VideoState) {
+private fun SoundPanel(st: VideoState, onRecord: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -628,6 +772,18 @@ private fun SoundPanel(st: VideoState) {
                 { st.endEdit() },
             ) { "${(it * 100).toInt()} %" }
             VAction("Cambiar música", Icons.Outlined.MusicNote) { pickAudio.launch(arrayOf("audio/*")) }
+        }
+        Spacer(Modifier.height(12.dp))
+        SubTitle("Voz en off")
+        Spacer(Modifier.height(6.dp))
+        Text("Coloca la línea donde quieras empezar a hablar y pulsa grabar. Hay una cuenta atrás de 3 segundos.", color = C.Sub, fontSize = 12.sp)
+        Spacer(Modifier.height(6.dp))
+        VAction("Grabar voz aquí", Icons.Outlined.Mic, onRecord)
+        if (st.project.voices.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Pill(if (st.project.duck) "✓ Bajar música y vídeo mientras hablo" else "Bajar música y vídeo mientras hablo", st.project.duck) {
+                st.change { it.copy(duck = !it.duck) }
+            }
         }
         Spacer(Modifier.height(12.dp))
         SubTitle("Fundido del sonido")
@@ -701,6 +857,88 @@ private fun FormatPanel(st: VideoState, showSafe: Boolean, onSafe: (Boolean) -> 
                 "Mientras mueves la firma, un texto o un emoji con el dedo, se marcan en rojo las zonas donde suelen ir los botones, el nombre y el texto de la publicación. No salen en el vídeo guardado.",
                 color = C.Sub, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun VoicePanel(st: VideoState) {
+    VCol {
+        val v = st.selectedVoice ?: return@VCol
+        LabeledSlider(
+            "Volumen", v.volume, 0f..2.5f,
+            { x -> st.beginEdit(); st.updateVoice(v.id) { it.copy(volume = x) } },
+            { st.endEdit() },
+        ) { "${(it * 100).toInt()} %" }
+        Spacer(Modifier.height(8.dp))
+        Text("Empieza en ${fmtMs(v.startMs)} y dura ${fmtSec(v.outUs)}. Arrastra sus bordes en la línea de tiempo para recortarla.", color = C.Sub, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        Pill(if (st.project.duck) "✓ Bajar música y vídeo mientras hablo" else "Bajar música y vídeo mientras hablo", st.project.duck) {
+            st.change { it.copy(duck = !it.duck) }
+        }
+    }
+}
+
+@Composable
+private fun SubtitlesPanel(st: VideoState, onSeek: (Long) -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Layer?>(null) }
+    VCol {
+        AmberButton("Añadir subtítulo aquí", Icons.Outlined.Add, Modifier.fillMaxWidth()) { adding = true }
+        Spacer(Modifier.height(6.dp))
+        Text("Se pone en ${fmtMs(st.positionMs)} durante 3 segundos. Muévelo con el dedo en el vídeo y alarga su barra en la línea de tiempo.", color = C.Sub, fontSize = 12.sp)
+        val subs = st.subtitles
+        if (subs.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            SubTitle("Forma para todos")
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SUB_STYLES.forEach { ss ->
+                    Pill(ss.label, false) {
+                        st.pushHistory()
+                        subs.forEach { sub -> st.updateLayer(sub.id) { ss.apply(it) } }
+                    }
+                }
+            }
+            val sel = st.selected
+            if (sel != null && sel.isSubtitle) {
+                Spacer(Modifier.height(6.dp))
+                Pill("Poner todos en el sitio y tamaño de este", false) {
+                    st.pushHistory()
+                    subs.forEach { sub -> st.updateLayer(sub.id) { it.copy(x = sel.x, y = sel.y, size = sel.size, rotation = sel.rotation) } }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            SubTitle("Tus subtítulos")
+            Spacer(Modifier.height(4.dp))
+            subs.forEach { sub ->
+                val selected = sub.id == st.selectedId
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).background(C.Card)
+                        .then(if (selected) Modifier.border(1.5.dp, C.Amber, RoundedCornerShape(10.dp)) else Modifier)
+                        .clickable { st.selectedId = sub.id; onSeek(sub.startMs) }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(fmtMs(sub.startMs), color = C.AmberLight, fontSize = 12.sp, modifier = Modifier.width(56.dp))
+                    Text(sub.text.replace('\n', ' '), color = C.Text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                    Icon(Icons.Outlined.Edit, "Editar", tint = C.Soft, modifier = Modifier.size(20.dp).clickable { editing = sub })
+                    Spacer(Modifier.width(10.dp))
+                    Icon(Icons.Outlined.Delete, "Borrar", tint = C.Soft, modifier = Modifier.size(20.dp).clickable { st.removeLayer(sub.id) })
+                }
+            }
+        }
+    }
+    if (adding) {
+        TextDialog("Subtítulo en ${fmtMs(st.positionMs)}", "", multiline = true, onDismiss = { adding = false }) { t ->
+            adding = false
+            st.addSubtitle(t)
+        }
+    }
+    editing?.let { sub ->
+        TextDialog("Editar subtítulo", sub.text, multiline = true, onDismiss = { editing = null }) { t ->
+            editing = null
+            st.pushHistory()
+            st.updateLayer(sub.id) { it.copy(text = t) }
         }
     }
 }

@@ -54,21 +54,38 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Volumen y fundidos de sonido. */
+/** Volumen, fundidos y bajada automática del sonido mientras habla la voz en off. */
 class GainAudioProcessor(
     private val volume: Float,
     private val fadeInUs: Long = 0,
     private val fadeOutUs: Long = 0,
     private val totalUs: Long = 0,
+    private val offsetUs: Long = 0,
+    private val ducks: List<LongRange> = emptyList(),
+    private val duckLevel: Float = 0.25f,
 ) : BaseAudioProcessor() {
     private var frames = 0L
+    private val rampUs = 250_000L
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
-        if (volume == 1f && fadeInUs <= 0 && fadeOutUs <= 0) return AudioProcessor.AudioFormat.NOT_SET
+        if (volume == 1f && fadeInUs <= 0 && fadeOutUs <= 0 && ducks.isEmpty()) return AudioProcessor.AudioFormat.NOT_SET
         return inputAudioFormat
+    }
+
+    private fun duckFactor(t: Long): Float {
+        var f = 1f
+        for (r in ducks) {
+            val d = when {
+                t in r -> 0L
+                t < r.first -> r.first - t
+                else -> t - r.last
+            }
+            if (d < rampUs) f = minOf(f, duckLevel + (1f - duckLevel) * d / rampUs)
+        }
+        return f
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -77,12 +94,14 @@ class GainAudioProcessor(
         val n = inputBuffer.remaining() / bpf
         val out = replaceOutputBuffer(n * bpf)
         for (i in 0 until n) {
-            val tUs = frames * 1_000_000L / fmt.sampleRate
+            val local = frames * 1_000_000L / fmt.sampleRate
+            val tUs = offsetUs + local
             var g = volume
             if (fadeInUs > 0 && tUs < fadeInUs) g *= tUs.toFloat() / fadeInUs
             if (fadeOutUs > 0 && totalUs > 0 && tUs > totalUs - fadeOutUs) {
                 g *= ((totalUs - tUs).toFloat() / fadeOutUs).coerceIn(0f, 1f)
             }
+            if (ducks.isNotEmpty()) g *= duckFactor(tUs)
             for (ch in 0 until fmt.channelCount) {
                 if (fmt.encoding == C.ENCODING_PCM_16BIT) {
                     val s = inputBuffer.short
@@ -231,13 +250,16 @@ object VideoEngine {
 
     /** Monta la composición (clips, música, filtros y, al guardar, las capas). */
     fun buildComposition(
+        ctx: Context,
         p: VideoProject,
         outW: Int,
         outH: Int,
         overlays: List<TextureOverlay>,
         fps30: Boolean,
     ): Composition {
-        val items = p.clips.map { c ->
+        val total = p.totalUs
+        val ducks = if (p.duck) p.voices.map { (it.startMs * 1000)..(it.endMs * 1000) } else emptyList()
+        val items = p.clips.mapIndexed { idx, c ->
             val mib = MediaItem.Builder().setUri(c.uri)
             if (c.isImage) {
                 mib.setImageDurationMs((c.srcDurationUs / 1000).coerceAtLeast(100))
@@ -256,7 +278,9 @@ object VideoEngine {
                 audio.add(pair.first)
                 video.add(pair.second)
             }
-            if (!c.isImage && !c.muted && c.volume != 1f) audio.add(GainAudioProcessor(c.volume))
+            if (!c.isImage && !c.muted && (c.volume != 1f || ducks.isNotEmpty())) {
+                audio.add(GainAudioProcessor(c.volume, offsetUs = p.clipStartUs(idx), ducks = ducks))
+            }
             if (c.rotation != 0 || c.flip) {
                 video.add(
                     ScaleAndRotateTransformation.Builder()
@@ -279,15 +303,61 @@ object VideoEngine {
             b.build()
         }
         val sequences = mutableListOf(EditedMediaItemSequence.Builder(items).build())
+        // Música: se repite hasta cubrir todo el vídeo, sabiendo en qué momento va cada trozo.
         p.music?.let { m ->
-            val mi = EditedMediaItem.Builder(MediaItem.fromUri(m.uri))
-                .setRemoveVideo(true)
-                .setDurationUs(m.durationUs)
-                .setEffects(Effects(listOf<AudioProcessor>(GainAudioProcessor(m.volume)), emptyList()))
-                .build()
-            sequences.add(EditedMediaItemSequence.Builder(listOf(mi)).setIsLooping(true).build())
+            val parts = mutableListOf<EditedMediaItem>()
+            var at = 0L
+            while (at < total && m.durationUs > 0 && parts.size < 200) {
+                val len = minOf(m.durationUs, total - at)
+                if (len < 20_000) break
+                val mi = MediaItem.Builder().setUri(m.uri)
+                    .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setEndPositionMs(len / 1000).build())
+                    .build()
+                parts.add(
+                    EditedMediaItem.Builder(mi)
+                        .setRemoveVideo(true)
+                        .setDurationUs(m.durationUs)
+                        .setEffects(Effects(listOf<AudioProcessor>(GainAudioProcessor(m.volume, offsetUs = at, ducks = ducks)), emptyList()))
+                        .build(),
+                )
+                at += len
+            }
+            if (parts.isNotEmpty()) sequences.add(EditedMediaItemSequence.Builder(parts).build())
         }
-        val total = p.totalUs
+        // Voz en off: cada grabación en su pista, con silencio antes y después.
+        if (p.voices.isNotEmpty()) {
+            val silence = ensureSilence(ctx, total)
+            val silenceDur = silenceDurationUs(silence)
+            fun silenceItem(lenUs: Long) = EditedMediaItem.Builder(
+                MediaItem.Builder().setUri(Uri.fromFile(silence))
+                    .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setEndPositionMs(lenUs / 1000).build())
+                    .build(),
+            ).setDurationUs(silenceDur).build()
+            for (v in p.voices) {
+                val startUs = v.startMs * 1000
+                if (startUs >= total - 50_000) continue
+                val len = minOf(v.outUs, total - startUs)
+                if (len < 50_000) continue
+                val parts = mutableListOf<EditedMediaItem>()
+                if (startUs >= 20_000) parts.add(silenceItem(startUs))
+                parts.add(
+                    EditedMediaItem.Builder(
+                        MediaItem.Builder().setUri(Uri.fromFile(File(v.path)))
+                            .setClippingConfiguration(
+                                MediaItem.ClippingConfiguration.Builder()
+                                    .setStartPositionMs(v.trimStartUs / 1000)
+                                    .setEndPositionMs((v.trimStartUs + len) / 1000)
+                                    .build(),
+                            ).build(),
+                    ).setDurationUs(v.durationUs)
+                        .setEffects(Effects(listOf<AudioProcessor>(GainAudioProcessor(v.volume)), emptyList()))
+                        .build(),
+                )
+                val rest = total - startUs - len
+                if (rest >= 20_000) parts.add(silenceItem(rest))
+                sequences.add(EditedMediaItemSequence.Builder(parts).build())
+            }
+        }
         val compVideo = mutableListOf<Effect>()
         compVideo.addAll(filterEffects(p))
         val boundaries = p.clips.indices.filter { it < p.clips.size - 1 && p.clips[it].transitionAfter }.map { p.clipStartUs(it + 1) }
@@ -345,7 +415,7 @@ object VideoEngine {
     ): Uri {
         val (w, h) = p.outputSize(opts.shortSide)
         val overlays = withContext(Dispatchers.Default) { buildOverlays(ctx, layers, w, h, lumMap) }
-        val composition = buildComposition(p, w, h, overlays, opts.fps30)
+        val composition = buildComposition(ctx, p, w, h, overlays, opts.fps30)
         val tmp = File(ctx.cacheDir, "video_${System.currentTimeMillis()}.mp4")
         withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
@@ -400,6 +470,43 @@ object VideoEngine {
             uri
         }
     }
+
+    /** Archivo WAV de silencio (44,1 kHz, mono) de al menos esa duración. */
+    fun ensureSilence(ctx: Context, minUs: Long): File {
+        val secs = ((minUs / 1_000_000L) / 10 + 1) * 10
+        val f = File(ctx.cacheDir, "silencio_$secs.wav")
+        if (f.exists() && f.length() > 44) return f
+        val rate = 44100
+        val dataLen = (secs * rate * 2).toInt()
+        val header = ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(36 + dataLen); put("WAVE".toByteArray())
+            put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(1); putInt(rate); putInt(rate * 2); putShort(2); putShort(16)
+            put("data".toByteArray()); putInt(dataLen)
+        }
+        f.outputStream().buffered().use { o ->
+            o.write(header.array())
+            val zeros = ByteArray(64 * 1024)
+            var left = dataLen
+            while (left > 0) {
+                val n = minOf(left, zeros.size)
+                o.write(zeros, 0, n)
+                left -= n
+            }
+        }
+        return f
+    }
+
+    fun silenceDurationUs(f: File): Long = ((f.length() - 44) / 2) * 1_000_000L / 44100
+
+    fun audioDurationUs(path: String): Long = runCatching {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(path)
+            (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000
+        } finally {
+            r.release()
+        }
+    }.getOrDefault(0L)
 
     /** Mapa pequeño del primer fotograma con el formato final (para el modo Auto). */
     fun lumMap(ctx: Context, p: VideoProject): Bitmap? {

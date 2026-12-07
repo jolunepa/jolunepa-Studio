@@ -30,6 +30,20 @@ data class Clip(
     val displayH: Int get() = if (rotation % 180 == 0) height else width
 }
 
+/** Un trozo de voz en off grabado, colocado en un momento del vídeo. */
+data class VoiceClip(
+    val id: Long = newId(),
+    val path: String,
+    val startMs: Long,
+    val durationUs: Long,
+    val trimStartUs: Long = 0,
+    val trimEndUs: Long = durationUs,
+    val volume: Float = 1f,
+) {
+    val outUs: Long get() = (trimEndUs - trimStartUs).coerceAtLeast(1)
+    val endMs: Long get() = startMs + outUs / 1000
+}
+
 data class Music(val uri: Uri, val name: String, val durationUs: Long, val volume: Float = 0.8f)
 
 /** Tamaños preparados para cada red social (medidas a 1080). */
@@ -78,6 +92,9 @@ enum class FilterPreset(val label: String) {
 data class VideoProject(
     val clips: List<Clip> = emptyList(),
     val music: Music? = null,
+    val voices: List<VoiceClip> = emptyList(),
+    /** Bajar música y sonido del vídeo mientras suena la voz en off. */
+    val duck: Boolean = true,
     val audioFadeIn: Boolean = false,
     val audioFadeOut: Boolean = false,
     val videoFadeIn: Boolean = false,

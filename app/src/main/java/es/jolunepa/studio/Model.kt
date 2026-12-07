@@ -6,6 +6,25 @@ import org.json.JSONObject
 private val idGen = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
 fun newId(): Long = idGen.incrementAndGet()
 
+const val SUBTITLE = "Subtítulo"
+
+/** Formas de fondo para textos y subtítulos. */
+val BG_STYLES = listOf("Sin fondo", "Caja", "Banda", "Bocadillo", "Etiqueta", "Marcador")
+
+/** Estilos rápidos para subtítulos. */
+data class SubStyle(val label: String, val apply: (Layer) -> Layer)
+
+val SUB_STYLES = listOf(
+    SubStyle("Clásico") { it.copy(font = "sans-bold", color = 0xFFFFFFFF.toInt(), outline = 0f, shadow = 0f, bgStyle = 1, bgColor = 0xFF000000.toInt(), bgOpacity = 0.6f) },
+    SubStyle("Contorno") { it.copy(font = "sans-bold", color = 0xFFFFFFFF.toInt(), outline = 0.6f, outlineColor = 0xFF000000.toInt(), shadow = 0f, bgStyle = 0) },
+    SubStyle("Cine") { it.copy(font = "sans", color = 0xFFFAC775.toInt(), outline = 0f, shadow = 0.8f, bgStyle = 0) },
+    SubStyle("Banda") { it.copy(font = "sans-bold", color = 0xFFFFFFFF.toInt(), outline = 0f, shadow = 0f, bgStyle = 2, bgColor = 0xFF000000.toInt(), bgOpacity = 0.65f) },
+    SubStyle("Bocadillo") { it.copy(font = "sans-bold", color = 0xFF111111.toInt(), outline = 0f, shadow = 0f, bgStyle = 3, bgColor = 0xFFFFFFFF.toInt(), bgOpacity = 0.95f) },
+    SubStyle("Etiqueta") { it.copy(font = "sans-bold", color = 0xFF412402.toInt(), outline = 0f, shadow = 0f, bgStyle = 4, bgColor = 0xFFEF9F27.toInt(), bgOpacity = 1f) },
+    SubStyle("Marcador") { it.copy(font = "sans-bold", color = 0xFF111111.toInt(), outline = 0f, shadow = 0f, bgStyle = 5, bgColor = 0xFFFAC775.toInt(), bgOpacity = 0.95f) },
+    SubStyle("Naturaleza") { it.copy(font = "serif-italic", color = 0xFFEAF3DE.toInt(), outline = 0f, shadow = 0.5f, bgStyle = 1, bgColor = 0xFF173404.toInt(), bgOpacity = 0.75f) },
+)
+
 /** Tipos de capa. */
 object LayerType {
     const val TEXT = "text"
@@ -43,7 +62,13 @@ data class Layer(
     /** Solo en vídeo: desde qué milisegundo aparece y hasta cuál (-1 = hasta el final). */
     val startMs: Long = 0,
     val endMs: Long = -1,
+    /** Fondo del texto: 0 ninguno, 1 caja, 2 banda, 3 bocadillo, 4 etiqueta, 5 marcador. */
+    val bgStyle: Int = 0,
+    val bgColor: Int = 0xFF000000.toInt(),
+    val bgOpacity: Float = 0.6f,
 ) {
+    val isSubtitle: Boolean get() = name == SUBTITLE
+
     fun activeAt(ms: Long): Boolean = ms >= startMs && (endMs < 0 || ms <= endMs)
 
     fun label(): String = when {
@@ -60,6 +85,7 @@ data class Layer(
         put("size", size.toDouble()); put("rotation", rotation.toDouble()); put("opacity", opacity.toDouble())
         put("visible", visible); put("flip", flip)
         put("startMs", startMs); put("endMs", endMs)
+        put("bgStyle", bgStyle); put("bgColor", bgColor); put("bgOpacity", bgOpacity.toDouble())
     }
 
     companion object {
@@ -85,6 +111,9 @@ data class Layer(
             flip = o.optBoolean("flip", false),
             startMs = o.optLong("startMs", 0),
             endMs = o.optLong("endMs", -1),
+            bgStyle = o.optInt("bgStyle", 0),
+            bgColor = o.optInt("bgColor", 0xFF000000.toInt()),
+            bgOpacity = o.optDouble("bgOpacity", 0.6).toFloat(),
         )
     }
 }

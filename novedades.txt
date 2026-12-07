@@ -1,2 +1,5 @@
-Novedades de la versión 1.2.1:
-- Las franjas rojas de las zonas tapadas por TikTok, Reels o Shorts ya solo aparecen mientras mueves la firma, un texto o un emoji con el dedo. Nunca salen en el vídeo guardado.
+Novedades de la versión 1.3.0:
+- Voz en off: pon la línea donde quieras, pulsa «Voz» y graba tras una cuenta atrás de 3 segundos. Cada grabación aparece en su pista «Voz»: muévela, recórtala o cambia su volumen.
+- La música y el sonido del vídeo bajan solos mientras hablas (se puede quitar).
+- Subtítulos: añádelos en el momento que quieras, colócalos donde quieras y elige su forma: clásico, contorno, cine, banda, bocadillo, etiqueta, marcador o naturaleza. Todos en su propia pista.
+- Textos con fondo (caja, banda, bocadillo, etiqueta y marcador), también en las fotos.

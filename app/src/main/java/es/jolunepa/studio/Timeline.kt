@@ -40,6 +40,9 @@ sealed class TlHit {
     data class LayerBody(val id: Long) : TlHit()
     data class LayerStart(val id: Long) : TlHit()
     data class LayerEnd(val id: Long) : TlHit()
+    data class VoiceBody(val id: Long) : TlHit()
+    data class VoiceStart(val id: Long) : TlHit()
+    data class VoiceEnd(val id: Long) : TlHit()
     data object MusicBar : TlHit()
     data object Empty : TlHit()
 }
@@ -60,9 +63,21 @@ private const val C_BG = 0xFF0F2402.toInt()
 private const val C_TEXT = 0xFFEAF3DE.toInt()
 private const val C_DARK = 0xFF173404.toInt()
 
-/** Orden de las pistas de capas: firma, textos y emojis/imágenes. */
-fun timelineLayers(layers: List<Layer>): List<Layer> =
-    layers.sortedBy { if (it.name == "Firma") 0 else if (it.type == LayerType.TEXT) 1 else 2 }
+/** Una pista de la línea de tiempo con sus capas. */
+class TlRow(val label: String, val layers: List<Layer>)
+
+/** Pistas: cada firma, todos los subtítulos juntos, cada texto y cada emoji/imagen. */
+fun timelineRows(layers: List<Layer>): List<TlRow> {
+    val rows = mutableListOf<TlRow>()
+    layers.filter { it.name == "Firma" }.forEach { rows.add(TlRow("Firma", listOf(it))) }
+    val subs = layers.filter { it.isSubtitle }
+    if (subs.isNotEmpty()) rows.add(TlRow("Subtít.", subs))
+    layers.filter { it.type == LayerType.TEXT && !it.isSubtitle }.forEach { rows.add(TlRow("Texto", listOf(it))) }
+    layers.filter { it.type != LayerType.TEXT && it.name != "Firma" }.forEach {
+        rows.add(TlRow(if (it.path.startsWith("emoji:")) "Emoji" else "Imagen", listOf(it)))
+    }
+    return rows
+}
 
 @Composable
 fun Timeline(
@@ -95,14 +110,15 @@ fun Timeline(
     val videoH = 50 * density
     val musicH = 26 * density
     val gap = 4 * density
-    val nRows = st.layers.size
+    val nRows = timelineRows(st.layers).size
     val rowHNow = (if (nRows > 4) 22 else 26) * density
-    val heightPx = rulerH + nRows * (rowHNow + gap) + videoH + gap * 2 + musicH + gap
+    val voiceRow = if (st.project.voices.isNotEmpty()) rowHNow + gap else 0f
+    val heightPx = rulerH + nRows * (rowHNow + gap) + videoH + gap * 2 + voiceRow + musicH + gap
     val heightDp = (heightPx / density).dp
 
     // Geometría compartida por el dibujo y los gestos
     class Geo(val w: Float) {
-        val rows = timelineLayers(st.layers)
+        val rows = timelineRows(st.layers)
         val rowH = (if (rows.size > 4) 22 else 26) * density
         val labelW = 46 * density
         val center = labelW + (w - labelW) / 2f
@@ -110,7 +126,9 @@ fun Timeline(
         fun x(ms: Float) = center + (ms - st.positionMs) * zoom.pxPerMs
         fun rowTop(i: Int) = rulerH + i * (rowH + gap)
         val videoTop = rulerH + rows.size * (rowH + gap) + gap
-        val musicTop = videoTop + videoH + gap * 2
+        val voiceTop = videoTop + videoH + gap * 2
+        val hasVoice = st.project.voices.isNotEmpty()
+        val musicTop = voiceTop + (if (hasVoice) rowH + gap else 0f)
         val handle = 14 * density
         fun layerEnd(l: Layer) = if (l.endMs < 0) total else l.endMs.toFloat()
     }
@@ -135,18 +153,32 @@ fun Timeline(
             }
             return TlHit.Empty
         }
-        g.rows.forEachIndexed { i, l ->
+        g.rows.forEachIndexed { i, row ->
             val top = g.rowTop(i)
             if (py in top..(top + g.rowH)) {
-                val x0 = g.x(l.startMs.toFloat())
-                val x1 = g.x(g.layerEnd(l))
-                if (l.id == st.selectedId) {
+                row.layers.firstOrNull { it.id == st.selectedId }?.let { l ->
+                    val x0 = g.x(l.startMs.toFloat())
+                    val x1 = g.x(g.layerEnd(l))
                     if (px in (x0 - g.handle)..(x0 + g.handle * 0.6f)) return TlHit.LayerStart(l.id)
                     if (px in (x1 - g.handle * 0.6f)..(x1 + g.handle)) return TlHit.LayerEnd(l.id)
                 }
-                if (px in x0..x1) return TlHit.LayerBody(l.id)
+                for (l in row.layers.reversed()) {
+                    if (px in g.x(l.startMs.toFloat())..g.x(g.layerEnd(l))) return TlHit.LayerBody(l.id)
+                }
                 return TlHit.Empty
             }
+        }
+        if (g.hasVoice && py >= g.voiceTop && py <= g.voiceTop + g.rowH) {
+            st.selectedVoice?.let { v ->
+                val x0 = g.x(v.startMs.toFloat())
+                val x1 = g.x(v.endMs.toFloat())
+                if (px in (x0 - g.handle)..(x0 + g.handle * 0.6f)) return TlHit.VoiceStart(v.id)
+                if (px in (x1 - g.handle * 0.6f)..(x1 + g.handle)) return TlHit.VoiceEnd(v.id)
+            }
+            for (v in st.project.voices.reversed()) {
+                if (px in g.x(v.startMs.toFloat())..g.x(v.endMs.toFloat())) return TlHit.VoiceBody(v.id)
+            }
+            return TlHit.Empty
         }
         if (st.project.music != null && py >= g.musicTop && py <= g.musicTop + musicH) return TlHit.MusicBar
         return TlHit.Empty
@@ -227,6 +259,23 @@ fun Timeline(
                                 }
                             }
                         }
+                        is TlHit.VoiceBody, is TlHit.VoiceStart, is TlHit.VoiceEnd -> {
+                            val id = when (hit) { is TlHit.VoiceBody -> hit.id; is TlHit.VoiceStart -> hit.id; is TlHit.VoiceEnd -> hit.id; else -> 0L }
+                            if (id == st.selectedVoiceId) {
+                                if (!edited) { st.pushHistory(); edited = true }
+                                val d = dMs.toLong()
+                                st.updateVoice(id) { v ->
+                                    when (hit) {
+                                        is TlHit.VoiceStart -> {
+                                            val nt = (v.trimStartUs + d * 1000).coerceIn(0, v.trimEndUs - 300_000)
+                                            v.copy(trimStartUs = nt, startMs = (v.startMs + (nt - v.trimStartUs) / 1000).coerceAtLeast(0))
+                                        }
+                                        is TlHit.VoiceEnd -> v.copy(trimEndUs = (v.trimEndUs + d * 1000).coerceIn(v.trimStartUs + 300_000, v.durationUs))
+                                        else -> v.copy(startMs = (v.startMs + d).coerceIn(0, (st.project.totalUs / 1000 - 300).coerceAtLeast(0)))
+                                    }
+                                }
+                            } else scrub(st, dMs, onSeek)
+                        }
                         else -> scrub(st, dMs, onSeek)
                     }
                     ch.consume()
@@ -263,7 +312,7 @@ fun Timeline(
             // Capas
             val rows = g.rows
             val rowH = g.rowH
-            rows.forEachIndexed { i, l ->
+            rows.forEachIndexed { i, row -> row.layers.forEach { l ->
                 val top = g.rowTop(i)
                 val x0 = g.x(l.startMs.toFloat())
                 val x1 = g.x(g.layerEnd(l))
@@ -282,6 +331,28 @@ fun Timeline(
                 c.drawText(l.label().replace('\n', ' '), max(x0, g.labelW) + 6 * density, top + rowH / 2 + 3.5f * density, label)
                 c.restore()
                 if (l.id == st.selectedId) drawSelection(c, x0, x1, top + 1, top + rowH - 1, density)
+            } }
+            // Voz en off
+            if (g.hasVoice) {
+                st.project.voices.forEachIndexed { vi, v ->
+                    val top = g.voiceTop
+                    val x0 = g.x(v.startMs.toFloat())
+                    val x1 = g.x(v.endMs.toFloat())
+                    p.color = 0xFFD3D1C7.toInt()
+                    c.drawRoundRect(RectF(x0, top + 2, x1, top + rowH - 2), 6 * density, 6 * density, p)
+                    p.color = 0xFF888780.toInt()
+                    var wx = x0 + 4 * density
+                    var n = vi * 31
+                    while (wx < x1 - 4 * density) {
+                        val hh = (((n * 7919) % 11) / 11f * 0.6f + 0.2f) * (rowH - 6) / 2
+                        c.drawRect(wx, top + rowH / 2 - hh / 2, wx + 1.6f * density, top + rowH / 2 + hh / 2, p)
+                        wx += 3.5f * density
+                        n++
+                    }
+                    val vp = Paint(tp).apply { color = C_DARK; textSize = 10f * density }
+                    c.drawText("Voz ${vi + 1}", max(x0, g.labelW) + 6 * density, top + rowH / 2 + 3.5f * density, vp)
+                    if (v.id == st.selectedVoiceId) drawSelection(c, x0, x1, top + 1, top + rowH - 1, density)
+                }
             }
             // Vídeo
             var start = 0f
@@ -358,15 +429,10 @@ fun Timeline(
             p.color = C_BG
             c.drawRect(0f, 0f, g.labelW, size.height, p)
             val lp = Paint(tp).apply { textSize = 9.5f * density; color = C_GREEN_LIGHT }
-            g.rows.forEachIndexed { i, l ->
-                val name = when {
-                    l.name == "Firma" -> "Firma"
-                    l.type == LayerType.TEXT -> "Texto"
-                    l.path.startsWith("emoji:") -> "Emoji"
-                    else -> "Imagen"
-                }
-                c.drawText(name, 4 * density, g.rowTop(i) + g.rowH / 2 + 3.5f * density, lp)
+            g.rows.forEachIndexed { i, row ->
+                c.drawText(row.label, 4 * density, g.rowTop(i) + g.rowH / 2 + 3.5f * density, lp)
             }
+            if (g.hasVoice) c.drawText("Voz", 4 * density, g.voiceTop + g.rowH / 2 + 3.5f * density, lp)
             c.drawText("Vídeo", 4 * density, g.videoTop + videoH / 2 + 3.5f * density, lp)
             if (st.project.music != null) c.drawText("Música", 4 * density, g.musicTop + musicH / 2 + 3.5f * density, lp)
             // Línea de reproducción

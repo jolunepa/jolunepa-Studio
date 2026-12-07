@@ -15,6 +15,7 @@ class VideoState : LayerHost {
     override val layers: SnapshotStateList<Layer> = mutableStateListOf()
     override var selectedId by mutableStateOf<Long?>(null)
     var selectedClipId by mutableStateOf<Long?>(null)
+    var selectedVoiceId by mutableStateOf<Long?>(null)
     var positionMs by mutableLongStateOf(0L)
     var lumMap: Bitmap? by mutableStateOf(null)
     var dirty by mutableStateOf(false)
@@ -26,6 +27,32 @@ class VideoState : LayerHost {
 
     override val selected: Layer? get() = layers.firstOrNull { it.id == selectedId }
     val selectedClip: Clip? get() = project.clips.firstOrNull { it.id == selectedClipId }
+    val selectedVoice: VoiceClip? get() = project.voices.firstOrNull { it.id == selectedVoiceId }
+    val subtitles: List<Layer> get() = layers.filter { it.isSubtitle }.sortedBy { it.startMs }
+
+    fun updateVoice(id: Long, f: (VoiceClip) -> VoiceClip) {
+        project = project.copy(voices = project.voices.map { if (it.id == id) f(it) else it })
+    }
+
+    fun removeVoice(id: Long) {
+        change { p -> p.copy(voices = p.voices.filter { it.id != id }) }
+        if (selectedVoiceId == id) selectedVoiceId = null
+    }
+
+    /** Añade un subtítulo en la posición actual, con la forma y el sitio del último. */
+    fun addSubtitle(text: String) {
+        val total = project.totalUs / 1000
+        val subs = subtitles
+        val prev = subs.lastOrNull { it.startMs <= positionMs } ?: subs.lastOrNull()
+        val base = prev?.copy(id = newId(), text = text) ?: SUB_STYLES[0].apply(
+            Layer(type = LayerType.TEXT, name = SUBTITLE, text = text, size = 0.045f, y = 0.8f),
+        )
+        val start = positionMs.coerceIn(0, (total - 300).coerceAtLeast(0))
+        val nextStart = subs.firstOrNull { it.startMs > start }?.startMs ?: Long.MAX_VALUE
+        var end = minOf(start + 3000, nextStart - 50, total)
+        if (end - start < 500) end = start + 500
+        addLayer(base.copy(startMs = start, endMs = if (end >= total - 100) -1 else end))
+    }
 
     override val exifUri: Uri? get() = project.clips.firstOrNull { it.isImage }?.uri
     override val durationMs: Long? get() = project.totalUs / 1000
@@ -65,6 +92,7 @@ class VideoState : LayerHost {
         layers.clear(); layers.addAll(s.layers)
         if (selectedId != null && layers.none { it.id == selectedId }) selectedId = null
         if (selectedClipId != null && project.clips.none { it.id == selectedClipId }) selectedClipId = null
+        if (selectedVoiceId != null && project.voices.none { it.id == selectedVoiceId }) selectedVoiceId = null
     }
 
     fun undo() {

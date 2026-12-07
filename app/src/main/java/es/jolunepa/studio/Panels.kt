@@ -357,26 +357,50 @@ fun TextPanel(st: LayerHost) {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SubTitle("Formas rápidas")
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SUB_STYLES.forEach { ss -> Pill(ss.label, false) { st.pushHistory(); st.updateSelected { ss.apply(it) } } }
+            }
+            Spacer(Modifier.height(8.dp))
+            SubTitle("Fondo")
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BG_STYLES.forEachIndexed { i, label ->
+                    Pill(label, s.bgStyle == i) { st.pushHistory(); st.updateSelected { it.copy(bgStyle = i) }; if (i != 0) colorTarget = 2 }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Pill("Color", colorTarget == 0) { colorTarget = 0 }
                 Pill("Color del contorno", colorTarget == 1) { colorTarget = 1 }
+                if (s.bgStyle != 0) Pill("Color del fondo", colorTarget == 2) { colorTarget = 2 }
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 palette.forEach { col ->
-                    val cur = if (colorTarget == 0) s.color else s.outlineColor
+                    val cur = when (colorTarget) { 0 -> s.color; 1 -> s.outlineColor; else -> s.bgColor }
                     Box(
                         Modifier.size(30.dp).clip(CircleShape).background(Color(col))
                             .then(if (cur == col) Modifier.border(2.5.dp, C.Amber, CircleShape) else Modifier.border(1.dp, C.Card2, CircleShape))
                             .clickable {
                                 st.pushHistory()
-                                st.updateSelected { if (colorTarget == 0) it.copy(color = col, auto = false) else it.copy(outlineColor = col) }
+                                st.updateSelected {
+                                    when (colorTarget) {
+                                        0 -> it.copy(color = col, auto = false)
+                                        1 -> it.copy(outlineColor = col)
+                                        else -> it.copy(bgColor = col)
+                                    }
+                                }
                             },
                     )
                 }
             }
             Spacer(Modifier.height(6.dp))
             LabeledSlider("Tamaño", s.size, 0.008f..0.25f, { v -> st.beginEdit(); st.updateSelected { it.copy(size = v) } }, { st.endEdit() }) { "${(it * 400).toInt()}" }
+            if (s.bgStyle != 0) {
+                LabeledSlider("Fondo", s.bgOpacity, 0f..1f, { v -> st.beginEdit(); st.updateSelected { it.copy(bgOpacity = v) } }, { st.endEdit() })
+            }
             LabeledSlider("Sombra", s.shadow, 0f..1f, { v -> st.beginEdit(); st.updateSelected { it.copy(shadow = v) } }, { st.endEdit() })
             LabeledSlider("Contorno", s.outline, 0f..1f, { v -> st.beginEdit(); st.updateSelected { it.copy(outline = v) } }, { st.endEdit() })
             LabeledSlider("Curva", s.curve, -1f..1f, { v -> st.beginEdit(); st.updateSelected { it.copy(curve = v) } }, { st.endEdit() })
