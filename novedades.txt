@@ -1,4 +1,5 @@
-Novedades de la versión 1.6.1:
-- Vista previa de vídeo más resistente: si el móvil no puede reproducir el montaje completo, la app prueba una vista previa simplificada y, si tampoco puede, enseña los fotogramas uno a uno.
-- El vídeo guardado sale siempre completo, con efectos, música y voz.
-- Si tocas el aviso de la vista previa, aparece el motivo técnico (útil para arreglarlo).
+Novedades de la versión 1.7.0:
+- Reel automático: ahora eliges cuánto dura (15, 30, 45, 60 o 90 segundos, u otra duración de 5 s a 3 min). La app reparte el tiempo entre las fotos y, si hay música, lo ajusta al ritmo.
+- Te avisa si con esa duración las fotos pasan demasiado rápido o demasiado lento.
+- Vista previa de vídeo más resistente: si el móvil no puede reproducir el montaje completo, prueba una vista previa simplificada y, si tampoco, enseña los fotogramas uno a uno. El vídeo guardado sale siempre completo.
+- Si tocas el aviso de la vista previa, aparece el motivo técnico.

@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /** Reel automático: eliges fotos (y vídeos), música y estilo, y la app lo monta. */
@@ -68,6 +69,8 @@ fun ReelScreen(initialMusic: Uri? = null, onBack: () -> Unit, onCreated: (VideoP
     val firmas = remember { Store.firmas(ctx) }
     var firma by remember { mutableStateOf(firmas.firstOrNull()) }
     var title by remember { mutableStateOf("") }
+    var targetS by remember { mutableStateOf<Int?>(30) }
+    var customS by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf<String?>(null) }
 
     BackHandler(onBack = onBack)
@@ -106,7 +109,7 @@ fun ReelScreen(initialMusic: Uri? = null, onBack: () -> Unit, onCreated: (VideoP
         scope.launch {
             busy = "Preparando las fotos…"
             val result = withContext(Dispatchers.IO) {
-                runCatching { buildReel(ctx, media, preset, music, onBeat, secondsPerPhoto, motionStyle, fades, findBird, firma, title) { busy = it } }
+                runCatching { buildReel(ctx, media, preset, music, onBeat, secondsPerPhoto, motionStyle, fades, findBird, firma, title, targetS) { busy = it } }
             }
             busy = null
             result.onSuccess { (p, layers) -> onCreated(p, layers) }
@@ -164,10 +167,46 @@ fun ReelScreen(initialMusic: Uri? = null, onBack: () -> Unit, onCreated: (VideoP
             Spacer(Modifier.height(6.dp))
             Pill(if (onBeat) "✓ Cambiar de foto al ritmo de la música" else "Cambiar de foto al ritmo de la música", onBeat) { onBeat = !onBeat }
         }
-        if (m == null || !onBeat) {
+        if (targetS == null && (m == null || !onBeat)) {
             Spacer(Modifier.height(8.dp))
             LabeledSlider("Cada foto", secondsPerPhoto, 1.5f..6f, { secondsPerPhoto = it }) { String.format(java.util.Locale("es", "ES"), "%.1f s", it) }
         }
+
+        Spacer(Modifier.height(16.dp))
+        SubTitle("Duración del reel")
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill("Automática", targetS == null) { targetS = null; customS = false }
+            listOf(15, 30, 45, 60, 90).forEach { s -> Pill("$s s", targetS == s && !customS) { targetS = s; customS = false } }
+            Pill("Otra", customS) { customS = true; if (targetS == null) targetS = 30 }
+        }
+        val t = targetS
+        if (customS && t != null) {
+            Spacer(Modifier.height(4.dp))
+            LabeledSlider("Duración", t.toFloat(), 5f..180f, { targetS = it.roundToInt() }) { v ->
+                val s = v.roundToInt()
+                if (s >= 60) "%d:%02d min".format(s / 60, s % 60) else "$s s"
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        val info = when {
+            t == null && m != null && onBeat -> "La duración depende del ritmo de la canción y del número de fotos."
+            t == null -> {
+                val total = (secondsPerPhoto * media.size).roundToInt()
+                if (media.isEmpty()) "Según el número de fotos." else "Durará unos $total s (${media.size} × ${String.format(java.util.Locale("es", "ES"), "%.1f", secondsPerPhoto)} s)."
+            }
+            media.isEmpty() -> "El reel durará $t s."
+            else -> {
+                val each = t.toFloat() / media.size
+                val eachTxt = String.format(java.util.Locale("es", "ES"), "%.1f", each)
+                when {
+                    each < 0.8f -> "Con ${media.size} fotos, cada una dura solo $eachTxt s: demasiado rápido. Quita fotos o alarga el reel."
+                    each > 8f -> "Cada foto durará unos $eachTxt s. Si se hace lento, añade más fotos."
+                    else -> "Cada foto durará unos $eachTxt s" + (if (m != null && onBeat) ", ajustado al ritmo." else ".")
+                }
+            }
+        }
+        Text(info, color = if (t != null && media.isNotEmpty() && t.toFloat() / media.size < 0.8f) C.Danger else C.Sub, fontSize = 12.sp)
 
         Spacer(Modifier.height(16.dp))
         SubTitle("4. Estilo")
@@ -214,17 +253,20 @@ fun buildReel(
     findBird: Boolean,
     firma: File?,
     title: String,
+    targetS: Int? = null,
     progress: (String) -> Unit,
 ): Pair<VideoProject, List<Layer>> {
     // Duración de cada foto
-    var perUs = (secondsPerPhoto * 1_000_000).roundToLong()
+    val targetUs = targetS?.let { it * 1_000_000L }
+    var perUs = if (targetUs != null) max(500_000L, targetUs / media.size) else (secondsPerPhoto * 1_000_000).roundToLong()
     var firstExtra = 0L
     if (music != null && onBeat) {
         progress("Escuchando el ritmo de la música…")
         BeatDetector.analyze(ctx, music.uri)?.let { (beat, first) ->
-            val k = max(1L, (2_500_000.0 / beat).roundToLong())
+            val wanted = if (targetUs != null) perUs.toDouble() else 2_500_000.0
+            val k = max(1L, (wanted / beat).roundToLong())
             perUs = beat * k
-            firstExtra = first
+            firstExtra = if (targetUs != null && first > perUs) 0L else first
         }
     }
     val motions = when (motionStyle) {
@@ -241,7 +283,7 @@ fun buildReel(
             c.copy(srcDurationUs = dur, trimEndUs = dur)
         } else {
             // De los vídeos se coge un trozo del principio, como mucho el doble que una foto.
-            c.copy(trimEndUs = minOf(c.srcDurationUs, dur * 2))
+            c.copy(trimEndUs = minOf(c.srcDurationUs, if (targetUs != null) dur else dur * 2))
         }
         clip = clip.copy(motion = motions[i % motions.size], transitionAfter = fades && i < media.size - 1)
         if (findBird) {
@@ -252,6 +294,25 @@ fun buildReel(
         clips.add(clip)
     }
     if (clips.size < 2) throw IllegalStateException("No se han podido abrir las fotos")
+    // Con duración elegida: se ajusta para que el total sea exacto.
+    if (targetUs != null) {
+        fun lenOf(c: Clip) = if (c.isImage) c.srcDurationUs else c.trimEndUs - c.trimStartUs
+        var diff = targetUs - clips.sumOf { lenOf(it) }
+        // Primero la última foto (o el último clip), después repartiendo hacia atrás.
+        for (i in clips.indices.reversed()) {
+            if (diff == 0L) break
+            val c = clips[i]
+            if (c.isImage) {
+                val nd = (c.srcDurationUs + diff).coerceAtLeast(400_000L)
+                diff -= nd - c.srcDurationUs
+                clips[i] = c.copy(srcDurationUs = nd, trimEndUs = nd)
+            } else {
+                val ne = (c.trimEndUs + diff).coerceIn(c.trimStartUs + 400_000L, c.srcDurationUs)
+                diff -= ne - c.trimEndUs
+                clips[i] = c.copy(trimEndUs = ne)
+            }
+        }
+    }
     val project = VideoProject(
         clips = clips,
         music = music,
