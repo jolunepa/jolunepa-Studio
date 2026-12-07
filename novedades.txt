@@ -1,5 +1,3 @@
-Novedades de la versión 1.8.1:
-- La vista previa del vídeo intenta mostrar siempre el montaje completo, con efectos, filtros, autozoom, fundidos, música y voz.
-- Si el móvil no puede con alguna parte, solo quita esa parte de la vista previa (por ejemplo, la música) y deja el resto, en vez de quitarlo todo.
-- El aviso de la vista previa dice qué se ha quitado; al tocarlo aparece el motivo técnico y un botón para reintentar.
-- El vídeo guardado sale siempre completo.
+Novedades de la versión 1.8.2:
+- Arreglado: la vista previa del vídeo fallaba al añadir música o voz en off. Ahora se ve y se oye el montaje completo, con efectos, música y voz.
+- Si algún móvil aun así no puede mezclar la música en la vista previa, la música y la voz suenan aparte, sincronizadas con la imagen.

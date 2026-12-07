@@ -375,6 +375,8 @@ object VideoEngine {
         simple: Boolean = false,
         /** Para la vista previa en móviles que no pueden con todo: 1 sin procesar audio, 2 sin música ni voz, 3 sin efectos generales. */
         cut: Int = 0,
+        /** Vista previa: las pistas de música y voz se marcan como repetibles para que el reproductor no falle al redondear. */
+        preview: Boolean = false,
     ): Composition {
         val noAudioFx = cut >= 1
         val noExtraAudio = cut >= 2
@@ -493,7 +495,7 @@ object VideoEngine {
                 )
                 at += len
             }
-            if (parts.isNotEmpty()) sequences.add(EditedMediaItemSequence.Builder(parts).build())
+            if (parts.isNotEmpty()) sequences.add(EditedMediaItemSequence.Builder(parts).setIsLooping(preview).build())
         }
         // Voz en off: cada grabación en su pista, con silencio antes y después.
         if (!simple && !noExtraAudio && p.voices.isNotEmpty()) {
@@ -526,7 +528,7 @@ object VideoEngine {
                 )
                 val rest = total - startUs - len
                 if (rest >= 20_000) parts.add(silenceItem(rest))
-                sequences.add(EditedMediaItemSequence.Builder(parts).build())
+                sequences.add(EditedMediaItemSequence.Builder(parts).setIsLooping(preview).build())
             }
         }
         val compVideo = mutableListOf<Effect>()

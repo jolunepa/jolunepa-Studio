@@ -246,7 +246,7 @@ fun VideoEditorScreen(
         if (level >= 5) { previewError = true; return@LaunchedEffect }
         try {
             val (w, h) = proj.outputSize(720)
-            val comp = VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 4, cut = level.coerceAtMost(3))
+            val comp = VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 4, cut = level.coerceAtMost(3), preview = true)
             val p = CompositionPlayer.Builder(ctx).build()
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
@@ -375,6 +375,26 @@ fun VideoEditorScreen(
     val recorderHolder = remember { arrayOfNulls<MediaRecorder>(1) }
     var recFile by remember { mutableStateOf<File?>(null) }
     var recStart by remember { mutableStateOf(0L) }
+
+    // Música y voz aparte cuando el móvil no puede mezclarlas en la vista previa.
+    var sideAudio by remember { mutableStateOf<PreviewAudio?>(null) }
+    LaunchedEffect(st.project, previewLevel, loading) {
+        sideAudio?.release()
+        sideAudio = null
+        if (loading || previewLevel < 2) return@LaunchedEffect
+        val proj = st.project
+        if (proj.music == null && proj.voices.isEmpty()) return@LaunchedEffect
+        delay(300)
+        sideAudio = runCatching { PreviewAudio(ctx, proj) }.getOrNull()?.takeIf { !it.isEmpty }
+    }
+    LaunchedEffect(sideAudio) {
+        val a = sideAudio ?: return@LaunchedEffect
+        while (isActive) {
+            runCatching { a.sync(st.positionMs, isPlaying && !st.scrubbing && countdown == 0, muted = recording) }
+            delay(80)
+        }
+    }
+    DisposableEffect(Unit) { onDispose { sideAudio?.release() } }
 
     fun stopRecording() {
         val r = recorderHolder[0] ?: return
@@ -716,7 +736,7 @@ fun VideoEditorScreen(
                         Text("Grabando ${fmtMs(recElapsed)}", color = Color.White, fontSize = 13.sp)
                     }
                 }
-                if (previewError) {
+                if (previewError && previewLevel != 2) {
                     var showDetail by remember { mutableStateOf(false) }
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC173404)).clickable { showDetail = !showDetail }.padding(6.dp),
@@ -724,9 +744,9 @@ fun VideoEditorScreen(
                         Text(
                             when (previewLevel) {
                                 1 -> "Vista previa sin ajustes de volumen ni fundidos de sonido."
-                                2 -> "Vista previa sin música ni voz en off."
-                                3 -> "Vista previa sin música, voz, filtros, autozoom ni fundidos."
-                                4 -> "Vista previa simplificada: sin efectos ni música."
+                                2 -> "Música y voz suenan aparte en la vista previa."
+                                3 -> "Vista previa sin filtros, autozoom ni fundidos."
+                                4 -> "Vista previa simplificada: sin efectos."
                                 else -> "Vista previa por fotogramas (el móvil no puede reproducir el montaje)."
                             } + " Al guardar, el vídeo sale completo. Toca aquí para ver el motivo.",
                             color = C.AmberLight, fontSize = 12.sp,
