@@ -1,3 +1,2 @@
-Novedades de la versión 1.8.2:
-- Arreglado: la vista previa del vídeo fallaba al añadir música o voz en off. Ahora se ve y se oye el montaje completo, con efectos, música y voz.
-- Si algún móvil aun así no puede mezclar la música en la vista previa, la música y la voz suenan aparte, sincronizadas con la imagen.
+Novedades de la versión 1.8.3:
+- Al pulsar «Atrás» en la pantalla de inicio, la app pregunta si seguro que quieres salir.

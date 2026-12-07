@@ -145,7 +145,16 @@ fun App() {
     Box(Modifier.fillMaxSize().background(C.Bg).safeDrawingPadding()) {
         when (val s = screen) {
             Screen.Welcome -> WelcomeScreen { screen = Screen.Home }
-            Screen.Home -> HomeScreen(
+            Screen.Home -> {
+                var askExit by remember { mutableStateOf(false) }
+                BackHandler { askExit = true }
+                if (askExit) {
+                    ConfirmDialog("¿Seguro que quieres salir de jolunepa Studio?", "Salir", onDismiss = { askExit = false }) {
+                        askExit = false
+                        (ctx as? android.app.Activity)?.finish()
+                    }
+                }
+                HomeScreen(
                 onOpen = { uri, t -> screen = Screen.Editor(uri, t) },
                 onBatch = { uris, t -> screen = Screen.Batch(uris, t) },
                 onVideo = { uris, t -> screen = Screen.VideoEditor(uris, t) },
@@ -157,6 +166,7 @@ fun App() {
                 onAudioLink = { screen = Screen.AudioLink() },
                 onCarousel = { uri -> screen = Screen.Carousel(uri) },
             )
+            }
             is Screen.Editor -> EditorScreen(s.uri, s.template) { screen = Screen.Home }
             Screen.Firmas -> {
                 BackHandler { screen = Screen.Home }
