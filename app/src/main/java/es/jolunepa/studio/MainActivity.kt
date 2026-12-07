@@ -36,6 +36,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material.icons.outlined.ViewCarousel
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Draw
@@ -78,7 +82,14 @@ sealed class Screen {
     data class Editor(val uri: Uri, val template: Template?) : Screen()
     data object Firmas : Screen()
     data class Batch(val uris: List<Uri>, val template: Template) : Screen()
-    data class VideoEditor(val uris: List<Uri>, val template: Template?) : Screen()
+    data class VideoEditor(
+        val uris: List<Uri>,
+        val template: Template?,
+        val projectId: String? = null,
+        val prebuilt: Pair<VideoProject, List<Layer>>? = null,
+    ) : Screen()
+    data object Reel : Screen()
+    data class Carousel(val uri: Uri) : Screen()
     data class VideoBatch(val uris: List<Uri>, val template: Template) : Screen()
     data object About : Screen()
 }
@@ -114,6 +125,9 @@ fun App() {
                 onVideoBatch = { uris, t -> screen = Screen.VideoBatch(uris, t) },
                 onFirmas = { screen = Screen.Firmas },
                 onAbout = { screen = Screen.About },
+                onProject = { id -> screen = Screen.VideoEditor(emptyList(), null, projectId = id) },
+                onReel = { screen = Screen.Reel },
+                onCarousel = { uri -> screen = Screen.Carousel(uri) },
             )
             is Screen.Editor -> EditorScreen(s.uri, s.template) { screen = Screen.Home }
             Screen.Firmas -> {
@@ -123,7 +137,14 @@ fun App() {
             is Screen.Batch -> {
                 BatchScreen(s.uris, s.template) { screen = Screen.Home }
             }
-            is Screen.VideoEditor -> VideoEditorScreen(s.uris, s.template) { screen = Screen.Home }
+            is Screen.VideoEditor -> VideoEditorScreen(
+                s.uris, s.template, projectId = s.projectId, prebuilt = s.prebuilt,
+                onEditPhoto = { uri -> screen = Screen.Editor(uri, null) },
+            ) { screen = Screen.Home }
+            Screen.Reel -> ReelScreen(onBack = { screen = Screen.Home }) { p, layers ->
+                screen = Screen.VideoEditor(emptyList(), null, prebuilt = p to layers)
+            }
+            is Screen.Carousel -> CarouselScreen(s.uri) { screen = Screen.Home }
             is Screen.VideoBatch -> VideoBatchScreen(s.uris, s.template) { screen = Screen.Home }
             Screen.About -> {
                 BackHandler { screen = Screen.Home }
@@ -197,7 +218,16 @@ fun HomeScreen(
     onAbout: () -> Unit,
     onVideo: (List<Uri>, Template?) -> Unit,
     onVideoBatch: (List<Uri>, Template) -> Unit,
+    onProject: (String) -> Unit,
+    onReel: () -> Unit,
+    onCarousel: (Uri) -> Unit,
 ) {
+    val ctxP = LocalContext.current
+    var projects by remember { mutableStateOf(Projects.list(ctxP)) }
+    var renamingProject by remember { mutableStateOf<SavedProject?>(null) }
+    var deletingProject by remember { mutableStateOf<SavedProject?>(null) }
+    var thumbStyle by remember { mutableStateOf(false) }
+    var pendingThumb by remember { mutableStateOf(-1) }
     val ctx = LocalContext.current
     var templates by remember { mutableStateOf(Store.templates(ctx)) }
     var videoUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
@@ -232,6 +262,14 @@ fun HomeScreen(
         }
     }
     fun pickImage() = pickOne.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    val pickCarousel = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) onCarousel(uri)
+    }
+    val pickThumb = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val style = pendingThumb
+        pendingThumb = -1
+        if (uri != null && style >= 0) onOpen(uri, thumbnailTemplate(style))
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -258,6 +296,23 @@ fun HomeScreen(
             Tile("Vídeo", Icons.Outlined.Movie, Modifier.weight(1f)) {
                 pendingVideoTemplate = null
                 pickVideos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Tile("Reel automático", Icons.Outlined.AutoAwesome, Modifier.weight(1f), onClick = onReel)
+            Tile("Carrusel", Icons.Outlined.ViewCarousel, Modifier.weight(1f)) {
+                pickCarousel.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+            Tile("Miniatura YouTube", Icons.Outlined.SmartDisplay, Modifier.weight(1f)) { thumbStyle = true }
+        }
+        if (projects.isNotEmpty()) {
+            Spacer(Modifier.height(18.dp))
+            SubTitle("Mis proyectos de vídeo")
+            Spacer(Modifier.height(6.dp))
+            projects.take(12).forEach { sp ->
+                ProjectCard(sp, onClick = { onProject(sp.id) }, onRename = { renamingProject = sp }, onDelete = { deletingProject = sp })
+                Spacer(Modifier.height(8.dp))
             }
         }
         Spacer(Modifier.height(18.dp))
@@ -292,6 +347,27 @@ fun HomeScreen(
         Spacer(Modifier.height(24.dp))
     }
 
+    if (thumbStyle) {
+        ChooseDialog(
+            title = "Estilo de la miniatura (1280 × 720)",
+            options = listOf("Título grande abajo", "Título en banda ámbar", "Título grande a la izquierda"),
+            onDismiss = { thumbStyle = false },
+        ) { i ->
+            thumbStyle = false
+            pendingThumb = i
+            pickThumb.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+    }
+    renamingProject?.let { sp ->
+        TextDialog("Nombre del proyecto", sp.name, onDismiss = { renamingProject = null }) { n ->
+            Projects.rename(ctx, sp, n); projects = Projects.list(ctx); renamingProject = null
+        }
+    }
+    deletingProject?.let { sp ->
+        ConfirmDialog("¿Borrar el proyecto «${sp.name}»? Tus vídeos y fotos originales no se borran.", "Borrar", onDismiss = { deletingProject = null }) {
+            Projects.delete(ctx, sp); projects = Projects.list(ctx); deletingProject = null
+        }
+    }
     templateChoice?.let { t ->
         ChooseDialog(
             title = "¿Dónde pongo «${t.name}»?",
@@ -371,6 +447,31 @@ fun HomeCard(
             Text(sub, color = C.Sub, fontSize = 12.sp)
         }
         if (trailing != null) trailing() else Icon(Icons.Outlined.ChevronRight, null, tint = C.Soft)
+    }
+}
+
+@Composable
+fun ProjectCard(sp: SavedProject, onClick: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+    val ctx = LocalContext.current
+    val thumb = remember(sp.id, sp.updated) {
+        sp.thumbFile(ctx).takeIf { it.exists() }?.let { Imaging.decodeFile(it.absolutePath, 240)?.asImageBitmap() }
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Card).clickable(onClick = onClick).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(width = 64.dp, height = 48.dp).clip(RoundedCornerShape(8.dp)).background(C.Card2)) {
+            thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(sp.name, color = C.Text, fontSize = 15.sp, maxLines = 1)
+            val dur = fmtSec(sp.project.totalUs)
+            val ago = android.text.format.DateUtils.getRelativeTimeSpanString(sp.updated).toString()
+            Text("$dur · ${sp.project.preset.label} · $ago", color = C.Sub, fontSize = 12.sp, maxLines = 1)
+        }
+        Icon(Icons.Outlined.Edit, "Renombrar", tint = C.Soft, modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onRename).padding(8.dp))
+        Icon(Icons.Outlined.Delete, "Borrar", tint = C.Soft, modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onDelete).padding(8.dp))
     }
 }
 

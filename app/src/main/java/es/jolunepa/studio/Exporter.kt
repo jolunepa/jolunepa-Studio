@@ -111,6 +111,15 @@ object Exporter {
         return result
     }
 
+    /** Guarda una imagen ya hecha (JPG) en Imágenes/jolunepa Studio. */
+    fun saveBitmap(ctx: Context, bmp: Bitmap, png: Boolean = false): Uri {
+        val tmp = java.io.File(ctx.cacheDir, "img_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}")
+        java.io.FileOutputStream(tmp).use { bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (png) 100 else 95, it) }
+        val r = save(ctx, tmp, png)
+        tmp.delete()
+        return r
+    }
+
     private fun save(ctx: Context, file: java.io.File, png: Boolean): Uri {
         if (file.length() <= 0) throw IllegalStateException("La foto ha salido vacía")
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())

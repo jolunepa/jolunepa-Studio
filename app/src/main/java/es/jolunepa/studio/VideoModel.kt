@@ -24,6 +24,9 @@ data class Clip(
     val motion: Int = 0,
     /** Efecto: índice de CLIP_FX. */
     val effect: Int = 0,
+    /** Punto que queda en el centro al recortar (por ejemplo, donde está el ave), 0..1. */
+    val focusX: Float = 0.5f,
+    val focusY: Float = 0.5f,
 ) {
     /** Lo que dura en el vídeo final. */
     val outDurationUs: Long

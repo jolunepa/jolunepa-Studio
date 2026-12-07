@@ -156,6 +156,23 @@ class FadeMatrix(
     }
 }
 
+/** Desplaza la imagen para que, al recortar, quede centrado el punto elegido (el ave). */
+class FocusShift(srcAspect: Float, outAspect: Float, fx: Float, fy: Float) : androidx.media3.effect.MatrixTransformation {
+    private val m = android.graphics.Matrix().apply {
+        if (srcAspect > outAspect) {
+            val wf = outAspect / srcAspect
+            val cx = fx.coerceIn(wf / 2, 1 - wf / 2)
+            postTranslate((0.5f - cx) * 2f, 0f)
+        } else {
+            val hf = srcAspect / outAspect
+            val cy = fy.coerceIn(hf / 2, 1 - hf / 2)
+            postTranslate(0f, (cy - 0.5f) * 2f)
+        }
+    }
+
+    override fun getMatrix(presentationTimeUs: Long): android.graphics.Matrix = m
+}
+
 /** Ventanas de tiempo de cada clip en el vídeo final. */
 class ClipWindows(p: VideoProject) {
     val starts: LongArray
@@ -369,6 +386,9 @@ object VideoEngine {
                         .setRotationDegrees((360 - c.rotation).toFloat())
                         .build(),
                 )
+            }
+            if (p.fill && (c.focusX != 0.5f || c.focusY != 0.5f) && c.displayW > 0 && c.displayH > 0) {
+                video.add(FocusShift(c.displayW.toFloat() / c.displayH, outW.toFloat() / outH, c.focusX, c.focusY))
             }
             video.add(
                 Presentation.createForWidthAndHeight(

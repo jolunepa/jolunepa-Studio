@@ -35,6 +35,8 @@ interface LayerHost {
 
 /** Estado del editor: capas, recorte, ajustes, retoques e historial. */
 class EditorState(val uri: Uri) : LayerHost {
+    /** Se está haciendo una miniatura de YouTube. */
+    var isThumbnail = false
     override val exifUri: Uri? get() = uri
     override val durationMs: Long? get() = null
     var orig: Bitmap? by mutableStateOf(null)

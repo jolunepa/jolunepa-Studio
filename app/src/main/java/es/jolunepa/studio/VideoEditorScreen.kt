@@ -42,6 +42,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.PictureInPicture
 import androidx.compose.material.icons.outlined.ZoomIn
@@ -137,7 +139,14 @@ enum class VPanel(val title: String) {
 private data class VTool(val label: String, val icon: ImageVector, val accent: Boolean = false, val onClick: () -> Unit)
 
 @Composable
-fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit) {
+fun VideoEditorScreen(
+    uris: List<Uri>,
+    template: Template?,
+    projectId: String? = null,
+    prebuilt: Pair<VideoProject, List<Layer>>? = null,
+    onEditPhoto: (Uri) -> Unit = {},
+    onClose: () -> Unit,
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val st = remember { VideoState() }
@@ -154,8 +163,36 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
     var busy by remember { mutableStateOf<String?>(null) }
     val surfaceView = remember { SurfaceView(ctx) }
 
+    val pid = remember { projectId ?: "p_${System.currentTimeMillis()}" }
+    var projectName by remember { mutableStateOf("") }
+
     // Carga inicial
     LaunchedEffect(Unit) {
+        if (projectId != null) {
+            val sp = withContext(Dispatchers.IO) { Projects.load(ctx, projectId) }
+            if (sp != null) {
+                val missing = withContext(Dispatchers.IO) { sp.project.clips.count { !Projects.readable(ctx, it.uri) } }
+                val clips = sp.project.clips.filter { missing == 0 || Projects.readable(ctx, it.uri) }
+                st.project = sp.project.copy(
+                    clips = clips,
+                    music = sp.project.music?.takeIf { Projects.readable(ctx, it.uri) },
+                    voices = sp.project.voices.filter { java.io.File(it.path).exists() },
+                )
+                st.layers.addAll(sp.layers)
+                projectName = sp.name
+                if (missing > 0) Toast.makeText(ctx, "$missing archivo(s) ya no están en el móvil y se han quitado del proyecto", Toast.LENGTH_LONG).show()
+            }
+            loading = false
+            return@LaunchedEffect
+        }
+        if (prebuilt != null) {
+            st.project = prebuilt.first
+            st.layers.addAll(prebuilt.second)
+            st.dirty = true
+            loading = false
+            return@LaunchedEffect
+        }
+        uris.forEach { Projects.persist(ctx, it) }
         val clips = withContext(Dispatchers.IO) { uris.mapNotNull { VideoEngine.probe(ctx, it) } }
         var proj = VideoProject(clips = clips)
         if (template != null) {
@@ -217,6 +254,27 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
 
     DisposableEffect(Unit) {
         onDispose { player?.release() }
+    }
+
+    // Autoguardado del proyecto (para seguir otro día desde Inicio).
+    fun saveProjectNow() {
+        if (st.project.clips.isEmpty()) return
+        val name = projectName.ifBlank {
+            "Vídeo del " + java.text.SimpleDateFormat("d/M HH:mm", java.util.Locale("es", "ES")).format(java.util.Date())
+        }
+        projectName = name
+        runCatching { Projects.save(ctx, pid, name, st.project, st.layers.toList()) }
+    }
+    LaunchedEffect(st.project, st.layers.toList(), loading) {
+        if (loading || st.project.clips.isEmpty()) return@LaunchedEffect
+        if (projectId == null && !st.dirty && prebuilt == null) return@LaunchedEffect
+        delay(1500)
+        withContext(Dispatchers.IO) { saveProjectNow() }
+    }
+    LaunchedEffect(st.project.clips.firstOrNull()?.uri, loading) {
+        if (loading) return@LaunchedEffect
+        val c = st.project.clips.firstOrNull() ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) { VideoEngine.frame(ctx, c, c.trimStartUs, 320)?.let { Projects.saveThumb(ctx, pid, it) } }
     }
 
     fun clearSelection() {
@@ -325,8 +383,122 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
         }
     }
 
+    // ---- Sacar una foto del vídeo ----
+    var captured by remember { mutableStateOf<Uri?>(null) }
+    fun capturePhoto() {
+        val pos = st.positionMs * 1000
+        var start = 0L
+        var target: Clip? = null
+        for (c in st.project.clips) {
+            if (pos < start + c.outDurationUs) { target = c; break }
+            start += c.outDurationUs
+        }
+        val c = target ?: st.project.clips.lastOrNull() ?: return
+        if (target == null) start = st.project.totalUs - c.outDurationUs
+        val local = (pos - start).coerceAtLeast(0)
+        player?.pause()
+        scope.launch {
+            busy = "Sacando la foto…"
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = if (c.isImage) Imaging.decode(ctx, c.uri, 0) else {
+                        val r = android.media.MediaMetadataRetriever()
+                        try {
+                            r.setDataSource(ctx, c.uri)
+                            r.getFrameAtTime(c.trimStartUs + (local * c.speed).toLong(), android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+                        } finally {
+                            r.release()
+                        }
+                    } ?: error("sin fotograma")
+                    val m = android.graphics.Matrix().apply {
+                        if (c.flip) postScale(-1f, 1f)
+                        if (c.rotation != 0) postRotate(c.rotation.toFloat())
+                    }
+                    val bmp = if (c.flip || c.rotation != 0) android.graphics.Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true) else raw
+                    Exporter.saveBitmap(ctx, bmp)
+                }.getOrNull()
+            }
+            busy = null
+            if (uri == null) Toast.makeText(ctx, "No se ha podido sacar la foto de este momento", Toast.LENGTH_LONG).show()
+            else captured = uri
+        }
+    }
+
+    // ---- Subtítulos automáticos de la voz en off ----
+    fun autoSubtitles() {
+        val voices = st.project.voices
+        if (voices.isEmpty()) {
+            Toast.makeText(ctx, "Primero graba tu voz en off con el botón «Voz»", Toast.LENGTH_LONG).show()
+            return
+        }
+        player?.pause()
+        scope.launch {
+            val pieces = mutableListOf<AutoSubtitles.Piece>()
+            try {
+                voices.forEachIndexed { vi, v ->
+                    busy = "Escuchando la voz ${vi + 1} de ${voices.size}…"
+                    pieces += AutoSubtitles.transcribe(ctx, v) { i, n -> busy = "Escuchando la voz ${vi + 1} de ${voices.size}… ($i de $n)" }
+                }
+            } catch (e: Exception) {
+                busy = null
+                Toast.makeText(ctx, e.message ?: "No se han podido crear los subtítulos", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            busy = null
+            if (pieces.isEmpty()) {
+                Toast.makeText(ctx, "No he entendido ninguna frase en la voz grabada", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val total = st.project.totalUs / 1000
+            val prev = st.subtitles.lastOrNull()
+            val base = prev ?: SUB_STYLES[0].apply(Layer(type = LayerType.TEXT, name = SUBTITLE, text = "", size = 0.045f, y = 0.8f))
+            st.pushHistory()
+            pieces.forEach { pc ->
+                val end = pc.endMs.coerceAtMost(total)
+                if (pc.startMs < total - 200) {
+                    st.layers.add(base.copy(id = newId(), text = pc.text, startMs = pc.startMs, endMs = if (end >= total - 100) -1 else end))
+                }
+            }
+            Toast.makeText(ctx, "Se han añadido ${pieces.size} subtítulos. Revísalos por si hay que corregir alguna palabra.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // ---- Mejora automática y encuadre en el ave ----
+    fun autoEnhanceVideo() {
+        val c = st.project.clips.firstOrNull() ?: return
+        scope.launch {
+            busy = "Analizando la imagen…"
+            val adj = withContext(Dispatchers.IO) { VideoEngine.frame(ctx, c, c.trimStartUs, 600)?.let { AutoEnhance.compute(it) } }
+            busy = null
+            if (adj != null) st.change { it.copy(adjust = adj) }
+        }
+    }
+
+    fun focusBird(clip: Clip) {
+        scope.launch {
+            busy = "Buscando el ave…"
+            val box = withContext(Dispatchers.IO) {
+                val pos = st.positionMs * 1000
+                val idx = st.project.clips.indexOfFirst { it.id == clip.id }
+                val start = st.project.clipStartUs(idx)
+                val local = (pos - start).coerceIn(0, clip.outDurationUs)
+                val frame = VideoEngine.frame(ctx, clip, clip.trimStartUs + (local * clip.speed).toLong(), 1024)
+                frame?.let { BirdFinder.find(it) }
+            }
+            busy = null
+            if (box == null) Toast.makeText(ctx, "No he encontrado el ave en este momento del clip", Toast.LENGTH_SHORT).show()
+            else {
+                st.change { p -> p }
+                st.updateClip(clip.id) { it.copy(focusX = box.centerX(), focusY = box.centerY()) }
+                if (!st.project.fill) Toast.makeText(ctx, "Para que se note, en Formato elige «Llenar recortando»", Toast.LENGTH_LONG).show()
+                else Toast.makeText(ctx, "Encuadrado en el ave", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     val pickPip = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
+            Projects.persist(ctx, uri)
             scope.launch {
                 val clip = withContext(Dispatchers.IO) { VideoEngine.probe(ctx, uri) }
                 if (clip == null || clip.isImage) {
@@ -349,6 +521,7 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
 
     val addClips = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { list ->
         if (list.isNotEmpty()) {
+            list.forEach { Projects.persist(ctx, it) }
             scope.launch {
                 busy = "Añadiendo…"
                 val clips = withContext(Dispatchers.IO) { list.mapNotNull { VideoEngine.probe(ctx, it) } }
@@ -484,14 +657,14 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                         VPanel.VOLUME -> VolumePanel(st)
                         VPanel.DURATION -> DurationPanel(st)
                         VPanel.SOUND -> SoundPanel(st) { startVoice() }
-                        VPanel.SUBS -> SubtitlesPanel(st) { ms -> seek(ms) }
+                        VPanel.SUBS -> SubtitlesPanel(st, onAuto = { autoSubtitles() }) { ms -> seek(ms) }
                         VPanel.VOICE -> VoicePanel(st)
                         VPanel.MOTION -> ChoicePanel(st, MOTIONS, "Movimiento suave de cámara durante todo el clip. Queda muy bien en fotos.", { it.motion }) { c, i -> c.copy(motion = i) }
                         VPanel.FX -> ChoicePanel(st, CLIP_FX, "El efecto se aplica a este clip. Se ve en la vista previa y al guardar.", { it.effect }) { c, i -> c.copy(effect = i) }
                         VPanel.TEXT -> TextPanel(st)
                         VPanel.FIRMA -> FirmaPanel(st)
                         VPanel.EMOJI -> EmojiPanel(st)
-                        VPanel.FILTER -> FilterPanel(st)
+                        VPanel.FILTER -> FilterPanel(st) { autoEnhanceVideo() }
                         VPanel.FORMAT -> FormatPanel(st, showSafe) { showSafe = it }
                         VPanel.LAYERS -> LayersPanel(st)
                     }
@@ -540,6 +713,8 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                     if (!clip.isImage) VTool("Volumen", Icons.AutoMirrored.Outlined.VolumeUp) { panel = VPanel.VOLUME } else null,
                     if (clip.isImage) VTool("Duración", Icons.Outlined.Timer) { panel = VPanel.DURATION } else null,
                     VTool("Autozoom", Icons.Outlined.ZoomIn) { panel = VPanel.MOTION },
+                    VTool("Encuadrar ave", Icons.Outlined.CenterFocusStrong) { focusBird(clip) },
+                    VTool("Sacar foto", Icons.Outlined.PhotoCamera) { capturePhoto() },
                     VTool("Efectos", Icons.Outlined.AutoAwesome) { panel = VPanel.FX },
                     VTool("Girar", Icons.Outlined.RotateRight) { st.change { pr -> pr }; st.updateClip(clip.id) { it.copy(rotation = (it.rotation + 90) % 360) } },
                     VTool("Voltear", Icons.Outlined.Flip) { st.change { pr -> pr }; st.updateClip(clip.id) { it.copy(flip = !it.flip) } },
@@ -583,6 +758,7 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                     VTool("Añadir", Icons.Outlined.AddCircleOutline) {
                         addClips.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     },
+                    VTool("Sacar foto", Icons.Outlined.PhotoCamera) { capturePhoto() },
                     VTool("Voz", Icons.Outlined.Mic) { startVoice() },
                     VTool("Audio", Icons.Outlined.MusicNote) { panel = VPanel.SOUND },
                     VTool("Subtítulos", Icons.Outlined.Subtitles) { panel = VPanel.SUBS },
@@ -632,9 +808,39 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
         }
     }
 
+    captured?.let { u ->
+        DialogBox(onDismiss = { captured = null }) {
+            Text("Foto guardada", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(6.dp))
+            Text("Está en la galería, en el álbum «jolunepa Studio», a la resolución del vídeo.", color = C.Soft, fontSize = 14.sp)
+            Spacer(Modifier.height(14.dp))
+            AmberButton("Editar y firmar la foto", modifier = Modifier.fillMaxWidth()) {
+                captured = null
+                saveProjectNow()
+                onEditPhoto(u)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SoftButton("Ver la foto", modifier = Modifier.weight(1f), bg = C.Card2) {
+                    runCatching {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW).apply { setDataAndType(u, "image/jpeg"); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) })
+                    }
+                }
+                SoftButton("Seguir", modifier = Modifier.weight(1f), bg = C.Card2) { captured = null }
+            }
+        }
+    }
     busy?.let { BusyDialog(it) }
     if (askExit) {
-        ConfirmDialog("¿Salir sin guardar? Se perderán los cambios.", "Salir", onDismiss = { askExit = false }) { askExit = false; onClose() }
+        ConfirmDialog(
+            "¿Salir del editor? El proyecto se queda guardado en Inicio › Mis proyectos para seguir otro día.",
+            "Salir",
+            onDismiss = { askExit = false },
+        ) {
+            askExit = false
+            saveProjectNow()
+            onClose()
+        }
     }
     if (showSave) VideoSaveDialog(st, onDismiss = { showSave = false }, onFinished = onClose)
 }
@@ -776,6 +982,7 @@ private fun SoundPanel(st: VideoState, onRecord: () -> Unit) {
     val scope = rememberCoroutineScope()
     val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
+            Projects.persist(ctx, uri)
             scope.launch {
                 val name = runCatching {
                     ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -835,8 +1042,10 @@ private fun SoundPanel(st: VideoState, onRecord: () -> Unit) {
 }
 
 @Composable
-private fun FilterPanel(st: VideoState) {
+private fun FilterPanel(st: VideoState, onAuto: () -> Unit) {
     VCol {
+        AmberButton("Mejora automática", Icons.Outlined.AutoAwesome, Modifier.fillMaxWidth(), onClick = onAuto)
+        Spacer(Modifier.height(10.dp))
         SubTitle("Filtro")
         Spacer(Modifier.height(6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -942,11 +1151,13 @@ private fun VoicePanel(st: VideoState) {
 }
 
 @Composable
-private fun SubtitlesPanel(st: VideoState, onSeek: (Long) -> Unit) {
+private fun SubtitlesPanel(st: VideoState, onAuto: () -> Unit, onSeek: (Long) -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Layer?>(null) }
     VCol {
         AmberButton("Añadir subtítulo aquí", Icons.Outlined.Add, Modifier.fillMaxWidth()) { adding = true }
+        Spacer(Modifier.height(8.dp))
+        SoftButton("Subtítulos automáticos de mi voz", Icons.Outlined.AutoAwesome, Modifier.fillMaxWidth(), onClick = onAuto)
         Spacer(Modifier.height(6.dp))
         Text("Se pone en ${fmtMs(st.positionMs)} durante 3 segundos. Muévelo con el dedo en el vídeo y alarga su barra en la línea de tiempo.", color = C.Sub, fontSize = 12.sp)
         val subs = st.subtitles

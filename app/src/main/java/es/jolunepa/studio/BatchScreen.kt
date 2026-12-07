@@ -29,7 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 fun qualityToMaxSide(q: Int) = when (q) { 1 -> 2048; else -> 0 }
-fun qualityToWidth(q: Int) = if (q == 2) 1080 else 0
+fun qualityToWidth(q: Int) = when (q) { 2 -> 1080; 3 -> 1280; else -> 0 }
 
 /** Firma muchas fotos a la vez con una plantilla. */
 @Composable

@@ -499,7 +499,17 @@ fun EmojiPanel(st: LayerHost) {
 
 @Composable
 fun AdjustPanel(st: EditorState) {
+    val scope = rememberCoroutineScope()
     PanelColumn {
+        AmberButton("Mejora automática", Icons.Outlined.AutoFixHigh, Modifier.fillMaxWidth()) {
+            val b = st.base ?: return@AmberButton
+            scope.launch {
+                val adj = withContext(Dispatchers.Default) { AutoEnhance.compute(b) }
+                st.pushHistory()
+                st.adjust = adj
+            }
+        }
+        Spacer(Modifier.height(10.dp))
         val a = st.adjust
         LabeledSlider("Brillo", a.brightness, -1f..1f, { v -> st.beginEdit(); st.adjust = st.adjust.copy(brightness = v) }, { st.endEdit() })
         LabeledSlider("Contraste", a.contrast, -1f..1f, { v -> st.beginEdit(); st.adjust = st.adjust.copy(contrast = v) }, { st.endEdit() })
@@ -513,7 +523,32 @@ fun AdjustPanel(st: EditorState) {
 
 @Composable
 fun CropPanel(st: EditorState) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var searching by remember { mutableStateOf(false) }
+    if (searching) BusyDialog("Buscando el ave…")
     PanelColumn {
+        AmberButton("Encuadrar en el ave", Icons.Outlined.CenterFocusStrong, Modifier.fillMaxWidth()) {
+            val b = st.base ?: return@AmberButton
+            searching = true
+            scope.launch {
+                val box = withContext(Dispatchers.Default) { BirdFinder.find(b) }
+                searching = false
+                if (box == null) {
+                    Toast.makeText(ctx, "No he encontrado el ave. Prueba a encuadrar arrastrando la foto.", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                st.pushHistory()
+                var crop = st.crop.copy(cx = box.centerX(), cy = box.centerY(), angle = 0f)
+                // Si el ave sale pequeña, se acerca un poco.
+                val cr = Imaging.cropRect(b.width, b.height, crop.copy(zoom = 1f))
+                val birdFrac = maxOf(box.width() / cr.width(), box.height() / cr.height())
+                if (birdFrac < 0.3f) crop = crop.copy(zoom = (0.4f / birdFrac).coerceIn(1f, 3f))
+                st.crop = crop
+                Toast.makeText(ctx, if (crop.aspect == Aspect.ORIGINAL && crop.zoom == 1f) "Elige un formato para recortar alrededor del ave" else "Encuadrado en el ave", Toast.LENGTH_SHORT).show()
+            }
+        }
+        Spacer(Modifier.height(10.dp))
         SubTitle("Para redes")
         Spacer(Modifier.height(6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

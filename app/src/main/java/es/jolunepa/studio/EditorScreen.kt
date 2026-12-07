@@ -80,6 +80,28 @@ enum class Tab(val label: String, val icon: ImageVector) {
 
 enum class Tool { NONE, MAGIC, CLONE, PATCH }
 
+const val THUMB_TEMPLATE = "__miniatura__"
+
+/** Plantillas de miniatura de YouTube (1280 × 720). */
+fun thumbnailTemplate(style: Int): Template {
+    val bebas = "asset:BebasNeue.ttf"
+    val layers = when (style) {
+        1 -> listOf(
+            Layer(type = LayerType.TEXT, text = "TU TÍTULO AQUÍ", font = bebas, size = 0.09f, x = 0.5f, y = 0.86f,
+                color = 0xFF173404.toInt(), bgStyle = 2, bgColor = 0xFFEF9F27.toInt(), bgOpacity = 1f),
+        )
+        2 -> listOf(
+            Layer(type = LayerType.TEXT, text = "TU\nTÍTULO", font = bebas, size = 0.15f, x = 0.25f, y = 0.5f,
+                color = 0xFFFAC775.toInt(), outline = 0.6f, outlineColor = 0xFF000000.toInt(), shadow = 0.8f),
+        )
+        else -> listOf(
+            Layer(type = LayerType.TEXT, text = "TU TÍTULO AQUÍ", font = bebas, size = 0.12f, x = 0.5f, y = 0.8f,
+                color = 0xFFFFFFFF.toInt(), outline = 0.55f, outlineColor = 0xFF000000.toInt(), shadow = 0.8f),
+        )
+    }
+    return Template(THUMB_TEMPLATE, "Miniatura", Aspect.WIDE, layers)
+}
+
 /** Estado de la herramienta de retoque en curso. */
 class RetouchUi {
     var tool by mutableStateOf(Tool.NONE)
@@ -106,7 +128,7 @@ fun EditorScreen(uri: Uri, template: Template?, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val st = remember(uri) { EditorState(uri) }
     val ru = remember { RetouchUi() }
-    var tab by remember { mutableStateOf(Tab.FIRMA) }
+    var tab by remember { mutableStateOf(if (template?.file == THUMB_TEMPLATE) Tab.TEXT else Tab.FIRMA) }
     var busy by remember { mutableStateOf<String?>(null) }
     var busyProgress by remember { mutableStateOf<Float?>(null) }
     var askExit by remember { mutableStateOf(false) }
@@ -124,6 +146,8 @@ fun EditorScreen(uri: Uri, template: Template?, onClose: () -> Unit) {
         if (template != null) {
             st.layers.addAll(template.layers.map { it.copy(id = newId()) })
             st.crop = CropState(aspect = template.aspect)
+            st.isThumbnail = template.file == THUMB_TEMPLATE
+            if (st.isThumbnail) st.selectedId = st.layers.firstOrNull { it.type == LayerType.TEXT }?.id
         }
         st.baseVersion++
     }
@@ -491,7 +515,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.retouchG
 fun SaveDialog(st: EditorState, onDismiss: () -> Unit, onFinished: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var quality by remember { mutableStateOf(Store.lastQuality(ctx)) }
+    var quality by remember { mutableStateOf(if (st.isThumbnail) 3 else Store.lastQuality(ctx).coerceAtMost(2)) }
     var png by remember { mutableStateOf(false) }
     var exif by remember { mutableStateOf(Store.keepExif(ctx)) }
     var asTemplate by remember { mutableStateOf(false) }
@@ -547,6 +571,10 @@ fun SaveDialog(st: EditorState, onDismiss: () -> Unit, onFinished: () -> Unit) {
             Pill("2048 px", quality == 1) { quality = 1 }
             Pill("Redes · 1080 ancho", quality == 2) { quality = 2 }
         }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill("Miniatura YouTube · 1280×720", quality == 3) { quality = 3 }
+        }
         Spacer(Modifier.height(12.dp))
         SubTitle("Formato")
         Spacer(Modifier.height(6.dp))
@@ -576,7 +604,7 @@ fun SaveDialog(st: EditorState, onDismiss: () -> Unit, onFinished: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SoftButton("Cancelar", modifier = Modifier.weight(1f), bg = C.Card2, onClick = onDismiss)
             AmberButton("Guardar", modifier = Modifier.weight(1f)) {
-                Store.setLastQuality(ctx, quality)
+                if (quality != 3) Store.setLastQuality(ctx, quality)
                 Store.setKeepExif(ctx, exif)
                 if (asTemplate) Store.saveTemplate(ctx, tName.ifBlank { "Mi plantilla" }, st.crop.aspect, st.layers.toList())
                 saving = true
