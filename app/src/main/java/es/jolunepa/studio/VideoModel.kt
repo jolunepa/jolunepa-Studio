@@ -33,6 +33,26 @@ data class Clip(
     /** Encuadre animado: puntos con zoom y desplazamiento a lo largo del clip. */
     val frames: List<Framing> = emptyList(),
 ) {
+    /** Pasa el autozoom (acercar, alejar, desplazar) a puntos de encuadre que se pueden tocar con los dedos. */
+    fun motionAsFrames(): Clip {
+        if (motion == 0) return this
+        val end = outDurationUs
+        val (a, b) = when (motion) {
+            1 -> Framing(0, 1f) to Framing(end, 1.18f)
+            2 -> Framing(0, 1.18f) to Framing(end, 1f)
+            3 -> Framing(0, 1.15f, 0.13f) to Framing(end, 1.15f, -0.13f)
+            4 -> Framing(0, 1.15f, -0.13f) to Framing(end, 1.15f, 0.13f)
+            else -> return this
+        }
+        return copy(motion = 0, frames = listOf(a, b))
+    }
+
+    /** Cambia lo que dura el clip manteniendo los puntos de encuadre en proporción. */
+    fun withFramesScaled(newOutUs: Long): List<Framing> {
+        val old = outDurationUs.coerceAtLeast(1)
+        return frames.map { it.copy(atUs = it.atUs * newOutUs / old) }
+    }
+
     /** Encuadre en un momento del clip (tiempo desde el inicio del clip en el vídeo final). */
     fun framingAt(localUs: Long): Framing? {
         if (frames.isEmpty()) return null

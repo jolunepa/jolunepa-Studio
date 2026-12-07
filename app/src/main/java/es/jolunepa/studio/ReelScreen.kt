@@ -313,6 +313,8 @@ fun buildReel(
             }
         }
     }
+    // El movimiento se guarda como puntos de encuadre para poder retocarlo luego con los dedos.
+    for (i in clips.indices) clips[i] = clips[i].motionAsFrames()
     val project = VideoProject(
         clips = clips,
         music = music,

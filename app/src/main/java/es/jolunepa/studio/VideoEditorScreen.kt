@@ -867,6 +867,10 @@ fun VideoEditorScreen(
                         val start = st.project.clipStartUs(idx) / 1000
                         val end = start + clip.outDurationUs / 1000
                         if (st.positionMs < start || st.positionMs >= end) seek(start)
+                        if (clip.motion != 0) {
+                            st.change { pr -> pr.copy(clips = pr.clips.map { if (it.id == clip.id) it.motionAsFrames() else it }) }
+                            Toast.makeText(ctx, "El autozoom se ha pasado a 2 puntos (inicio y final) que puedes mover con los dedos", Toast.LENGTH_LONG).show()
+                        }
                         panel = VPanel.FRAMING
                     },
                     VTool("Autozoom", Icons.Outlined.ZoomIn) { panel = VPanel.MOTION },
@@ -1164,8 +1168,8 @@ private fun FramingPanel(st: VideoState, onSeek: (Long) -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Pill("⏮ Inicio del clip", false) { onSeek(startMs) }
-            Pill("Final del clip ⏭", false) { onSeek((endMs - 40).coerceAtLeast(startMs)) }
+            Pill("⏮ Ir al inicio (dónde empieza)", false) { onSeek(startMs) }
+            Pill("Ir al final (dónde acaba) ⏭", false) { onSeek((endMs - 40).coerceAtLeast(startMs)) }
         }
         Spacer(Modifier.height(10.dp))
         if (c.frames.isEmpty()) {
@@ -1265,7 +1269,7 @@ private fun DurationPanel(st: VideoState) {
         val c = st.selectedClip ?: return@VCol
         LabeledSlider(
             "Duración", c.srcDurationUs / 1_000_000f, 0.5f..15f,
-            { v -> st.beginEdit(); st.updateClip(c.id) { it.copy(srcDurationUs = (v * 1_000_000).toLong(), trimEndUs = (v * 1_000_000).toLong()) } },
+            { v -> st.beginEdit(); st.updateClip(c.id) { val d = (v * 1_000_000).toLong(); it.copy(srcDurationUs = d, trimEndUs = d, frames = it.withFramesScaled(d)) } },
             { st.endEdit() },
         ) { String.format(java.util.Locale("es", "ES"), "%.1f s", it) }
         Spacer(Modifier.height(8.dp))

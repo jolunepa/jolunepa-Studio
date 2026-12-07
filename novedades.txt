@@ -1,2 +1,4 @@
-Novedades de la versión 1.8.4:
-- Al salir desde la pantalla de inicio, la app se cierra por completo y desaparece de las apps recientes.
+Novedades de la versión 1.9.0:
+- Reel automático: el movimiento de cada foto (acercar, alejar, desplazar) ahora se puede retocar. Toca la foto en la línea de tiempo y pulsa «Encuadre»: verás dos puntos, dónde empieza y dónde acaba, y los mueves con los dedos.
+- En vídeos ya hechos, al pulsar «Encuadre» en un clip con autozoom, el autozoom se pasa a esos dos puntos para que puedas ajustarlo.
+- Al cambiar la duración de una foto, sus puntos de encuadre se ajustan solos.
