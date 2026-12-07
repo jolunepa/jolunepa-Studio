@@ -17,14 +17,14 @@ interface LayerHost {
     val layers: SnapshotStateList<Layer>
     var selectedId: Long?
     val selected: Layer?
-    override fun pushHistory()
-    override fun beginEdit()
-    override fun endEdit()
-    override fun updateLayer(id: Long, f: (Layer) -> Layer)
-    override fun updateSelected(f: (Layer) -> Layer)
-    override fun addLayer(l: Layer)
-    override fun removeLayer(id: Long)
-    override fun moveLayer(id: Long, up: Boolean)
+    fun pushHistory()
+    fun beginEdit()
+    fun endEdit()
+    fun updateLayer(id: Long, f: (Layer) -> Layer)
+    fun updateSelected(f: (Layer) -> Layer)
+    fun addLayer(l: Layer)
+    fun removeLayer(id: Long)
+    fun moveLayer(id: Long, up: Boolean)
 
     /** Foto de la que sacar los datos EXIF (null si no hay). */
     val exifUri: Uri?
@@ -62,7 +62,7 @@ class EditorState(val uri: Uri) : LayerHost {
 
     private fun snap() = Snap(layers.toList(), crop, adjust, ops.toList())
 
-    fun pushHistory() {
+    override fun pushHistory() {
         undoStack.addLast(snap())
         if (undoStack.size > 60) undoStack.removeFirst()
         redoStack.clear()
@@ -72,14 +72,14 @@ class EditorState(val uri: Uri) : LayerHost {
     }
 
     /** Para deslizadores: guarda historial solo al empezar a mover. */
-    fun beginEdit() {
+    override fun beginEdit() {
         if (!editing) {
             pushHistory()
             editing = true
         }
     }
 
-    fun endEdit() {
+    override fun endEdit() {
         editing = false
     }
 
@@ -112,28 +112,28 @@ class EditorState(val uri: Uri) : LayerHost {
         return restore(s)
     }
 
-    fun updateLayer(id: Long, f: (Layer) -> Layer) {
+    override fun updateLayer(id: Long, f: (Layer) -> Layer) {
         val i = layers.indexOfFirst { it.id == id }
         if (i >= 0) layers[i] = f(layers[i])
     }
 
-    fun updateSelected(f: (Layer) -> Layer) {
+    override fun updateSelected(f: (Layer) -> Layer) {
         selectedId?.let { updateLayer(it, f) }
     }
 
-    fun addLayer(l: Layer) {
+    override fun addLayer(l: Layer) {
         pushHistory()
         layers.add(l)
         selectedId = l.id
     }
 
-    fun removeLayer(id: Long) {
+    override fun removeLayer(id: Long) {
         pushHistory()
         layers.removeAll { it.id == id }
         if (selectedId == id) selectedId = null
     }
 
-    fun moveLayer(id: Long, up: Boolean) {
+    override fun moveLayer(id: Long, up: Boolean) {
         val i = layers.indexOfFirst { it.id == id }
         val j = if (up) i + 1 else i - 1
         if (i < 0 || j < 0 || j >= layers.size) return
