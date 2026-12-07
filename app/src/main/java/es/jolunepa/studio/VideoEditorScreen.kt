@@ -119,7 +119,7 @@ enum class VPanel(val title: String) {
     LAYERS("Capas"),
 }
 
-private data class Tool(val label: String, val icon: ImageVector, val accent: Boolean = false, val onClick: () -> Unit)
+private data class VTool(val label: String, val icon: ImageVector, val accent: Boolean = false, val onClick: () -> Unit)
 
 @Composable
 fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit) {
@@ -366,55 +366,55 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
             // Barra de herramientas según lo seleccionado
             val clip = st.selectedClip
             val layer = st.selected
-            val tools: List<Tool> = when {
+            val tools: List<VTool> = when {
                 clip != null -> listOfNotNull(
-                    Tool("Dividir", Icons.Outlined.ContentCut, accent = true) {
+                    VTool("Dividir", Icons.Outlined.ContentCut, accent = true) {
                         if (!st.splitAtPlayhead()) Toast.makeText(ctx, "Coloca la línea dentro del clip para dividirlo", Toast.LENGTH_SHORT).show()
                     },
-                    if (!clip.isImage) Tool("Velocidad", Icons.Outlined.Speed) { panel = VPanel.SPEED } else null,
-                    if (!clip.isImage) Tool("Volumen", Icons.AutoMirrored.Outlined.VolumeUp) { panel = VPanel.VOLUME } else null,
-                    if (clip.isImage) Tool("Duración", Icons.Outlined.Timer) { panel = VPanel.DURATION } else null,
-                    Tool("Girar", Icons.Outlined.RotateRight) { st.change { pr -> pr }; st.updateClip(clip.id) { it.copy(rotation = (it.rotation + 90) % 360) } },
-                    Tool("Voltear", Icons.Outlined.Flip) { st.change { pr -> pr }; st.updateClip(clip.id) { it.copy(flip = !it.flip) } },
-                    Tool("Mover ←", Icons.Outlined.ChevronLeft) { st.moveClip(clip.id, right = false) },
-                    Tool("Mover →", Icons.Outlined.ChevronRight) { st.moveClip(clip.id, right = true) },
-                    Tool("Duplicar", Icons.Outlined.ContentCopy) { st.duplicateClip(clip.id) },
-                    Tool("Borrar", Icons.Outlined.Delete) { st.removeClip(clip.id) },
+                    if (!clip.isImage) VTool("Velocidad", Icons.Outlined.Speed) { panel = VPanel.SPEED } else null,
+                    if (!clip.isImage) VTool("Volumen", Icons.AutoMirrored.Outlined.VolumeUp) { panel = VPanel.VOLUME } else null,
+                    if (clip.isImage) VTool("Duración", Icons.Outlined.Timer) { panel = VPanel.DURATION } else null,
+                    VTool("Girar", Icons.Outlined.RotateRight) { st.change { pr -> pr }; st.updateClip(clip.id) { it.copy(rotation = (it.rotation + 90) % 360) } },
+                    VTool("Voltear", Icons.Outlined.Flip) { st.change { pr -> pr }; st.updateClip(clip.id) { it.copy(flip = !it.flip) } },
+                    VTool("Mover ←", Icons.Outlined.ChevronLeft) { st.moveClip(clip.id, right = false) },
+                    VTool("Mover →", Icons.Outlined.ChevronRight) { st.moveClip(clip.id, right = true) },
+                    VTool("Duplicar", Icons.Outlined.ContentCopy) { st.duplicateClip(clip.id) },
+                    VTool("Borrar", Icons.Outlined.Delete) { st.removeClip(clip.id) },
                 )
                 layer != null -> listOfNotNull(
-                    Tool(if (layer.type == LayerType.TEXT) "Editar texto" else "Ajustes", Icons.Outlined.Edit, accent = true) {
+                    VTool(if (layer.type == LayerType.TEXT) "Editar texto" else "Ajustes", Icons.Outlined.Edit, accent = true) {
                         panel = if (layer.type == LayerType.TEXT) VPanel.TEXT else VPanel.LAYERS
                     },
-                    Tool("Desde aquí", Icons.Outlined.FirstPage) {
+                    VTool("Desde aquí", Icons.Outlined.FirstPage) {
                         st.pushHistory(); st.updateSelected { l ->
                             val end = if (l.endMs < 0) totalMs else l.endMs
                             l.copy(startMs = st.positionMs.coerceAtMost(end - 300).coerceAtLeast(0))
                         }
                     },
-                    Tool("Hasta aquí", Icons.Outlined.LastPage) {
+                    VTool("Hasta aquí", Icons.Outlined.LastPage) {
                         st.pushHistory(); st.updateSelected { l -> l.copy(endMs = st.positionMs.coerceAtLeast(l.startMs + 300)) }
                     },
-                    Tool("Todo el vídeo", Icons.Outlined.Expand) { st.pushHistory(); st.updateSelected { it.copy(startMs = 0, endMs = -1) } },
-                    Tool("Duplicar", Icons.Outlined.ContentCopy) { st.addLayer(layer.copy(id = newId(), y = (layer.y - 0.05f).coerceAtLeast(0f))) },
-                    Tool("Borrar", Icons.Outlined.Delete) { st.removeLayer(layer.id) },
+                    VTool("Todo el vídeo", Icons.Outlined.Expand) { st.pushHistory(); st.updateSelected { it.copy(startMs = 0, endMs = -1) } },
+                    VTool("Duplicar", Icons.Outlined.ContentCopy) { st.addLayer(layer.copy(id = newId(), y = (layer.y - 0.05f).coerceAtLeast(0f))) },
+                    VTool("Borrar", Icons.Outlined.Delete) { st.removeLayer(layer.id) },
                 )
                 musicSelected -> listOf(
-                    Tool("Volumen", Icons.AutoMirrored.Outlined.VolumeUp, accent = true) { panel = VPanel.SOUND },
-                    Tool("Cambiar", Icons.Outlined.MusicNote) { panel = VPanel.SOUND },
-                    Tool("Quitar", Icons.Outlined.Delete) { st.change { it.copy(music = null) }; musicSelected = false },
+                    VTool("Volumen", Icons.AutoMirrored.Outlined.VolumeUp, accent = true) { panel = VPanel.SOUND },
+                    VTool("Cambiar", Icons.Outlined.MusicNote) { panel = VPanel.SOUND },
+                    VTool("Quitar", Icons.Outlined.Delete) { st.change { it.copy(music = null) }; musicSelected = false },
                 )
                 else -> listOf(
-                    Tool("Editar", Icons.Outlined.ContentCut) { st.selectedClipId = clipAtPlayhead()?.id },
-                    Tool("Añadir", Icons.Outlined.AddCircleOutline) {
+                    VTool("Editar", Icons.Outlined.ContentCut) { st.selectedClipId = clipAtPlayhead()?.id },
+                    VTool("Añadir", Icons.Outlined.AddCircleOutline) {
                         addClips.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     },
-                    Tool("Audio", Icons.Outlined.MusicNote) { panel = VPanel.SOUND },
-                    Tool("Texto", Icons.Outlined.TextFields) { panel = VPanel.TEXT },
-                    Tool("Firma", Icons.Outlined.Draw) { panel = VPanel.FIRMA },
-                    Tool("Emojis", Icons.Outlined.EmojiEmotions) { panel = VPanel.EMOJI },
-                    Tool("Filtros", Icons.Outlined.Tune) { panel = VPanel.FILTER },
-                    Tool("Formato", Icons.Outlined.AspectRatio) { panel = VPanel.FORMAT },
-                    Tool("Capas", Icons.Outlined.Layers) { panel = VPanel.LAYERS },
+                    VTool("Audio", Icons.Outlined.MusicNote) { panel = VPanel.SOUND },
+                    VTool("Texto", Icons.Outlined.TextFields) { panel = VPanel.TEXT },
+                    VTool("Firma", Icons.Outlined.Draw) { panel = VPanel.FIRMA },
+                    VTool("Emojis", Icons.Outlined.EmojiEmotions) { panel = VPanel.EMOJI },
+                    VTool("Filtros", Icons.Outlined.Tune) { panel = VPanel.FILTER },
+                    VTool("Formato", Icons.Outlined.AspectRatio) { panel = VPanel.FORMAT },
+                    VTool("Capas", Icons.Outlined.Layers) { panel = VPanel.LAYERS },
                 )
             }
             Row(Modifier.fillMaxWidth().background(C.Bg).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
