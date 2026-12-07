@@ -1,2 +1,2 @@
-Novedades de la versión 1.8.3:
-- Al pulsar «Atrás» en la pantalla de inicio, la app pregunta si seguro que quieres salir.
+Novedades de la versión 1.8.4:
+- Al salir desde la pantalla de inicio, la app se cierra por completo y desaparece de las apps recientes.

@@ -151,7 +151,11 @@ fun App() {
                 if (askExit) {
                     ConfirmDialog("¿Seguro que quieres salir de jolunepa Studio?", "Salir", onDismiss = { askExit = false }) {
                         askExit = false
-                        (ctx as? android.app.Activity)?.finish()
+                        // Cierra la app por completo: la quita de «recientes» y termina el proceso.
+                        (ctx as? android.app.Activity)?.finishAndRemoveTask()
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            android.os.Process.killProcess(android.os.Process.myPid())
+                        }, 300)
                     }
                 }
                 HomeScreen(
