@@ -82,6 +82,8 @@ object Imaging {
             ch = 1f
             cw = (imgH * r) / imgW
         }
+        cw = cw.coerceAtMost(1f)
+        ch = ch.coerceAtMost(1f)
         val z = crop.zoom.coerceIn(1f, 5f)
         cw /= z
         ch /= z
