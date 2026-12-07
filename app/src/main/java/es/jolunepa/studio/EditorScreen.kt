@@ -289,7 +289,7 @@ private fun PreviewCanvas(st: EditorState, ru: RetouchUi, tab: Tab, onRetouchStr
 
         Canvas(
             Modifier.size(wDp, hDp)
-                .pointerInput(tab, ru.tool, ru.pickingSource, ru.patchMoving) {
+                .pointerInput(tab, ru.tool, ru.pickingSource, ru.patchMoving, wDp, hDp) {
                     val W = size.width.toFloat()
                     val H = size.height.toFloat()
                     lastViewW = W
