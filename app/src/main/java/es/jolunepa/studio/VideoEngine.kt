@@ -196,6 +196,43 @@ class ClipWindows(p: VideoProject) {
     }
 }
 
+/**
+ * Parte de la imagen que queda a la vista al recortar a la forma del vídeo (1 = todo).
+ * Devuelve (fracción visible en ancho, en alto, desplazamiento del centro por el «encuadre en el ave» en X, en Y),
+ * todo en unidades de pantalla del vídeo final.
+ */
+fun cropInfo(c: Clip, outAspect: Float, fill: Boolean): FloatArray {
+    if (!fill || c.displayW <= 0 || c.displayH <= 0) return floatArrayOf(1f, 1f, 0f, 0f)
+    val sa = c.displayW.toFloat() / c.displayH
+    return if (sa > outAspect) {
+        val wf = outAspect / sa
+        val cx = c.focusX.coerceIn(wf / 2, 1 - wf / 2)
+        floatArrayOf(wf, 1f, (0.5f - cx) * 2f / wf, 0f)
+    } else {
+        val hf = sa / outAspect
+        val cy = c.focusY.coerceIn(hf / 2, 1 - hf / 2)
+        floatArrayOf(1f, hf, 0f, (cy - 0.5f) * 2f / hf)
+    }
+}
+
+/**
+ * Encuadre animado de un clip. Va antes del recorte, así se puede mover por toda la imagen
+ * (por ejemplo, recorrer de lado a lado un vídeo horizontal dentro de un reel vertical).
+ */
+class ClipFraming(private val w: ClipWindows, private val index: Int, private val wf: Float, private val hf: Float) :
+    androidx.media3.effect.MatrixTransformation {
+    override fun getMatrix(presentationTimeUs: Long): android.graphics.Matrix {
+        val m = android.graphics.Matrix()
+        val c = w.clips.getOrNull(index) ?: return m
+        val local = (presentationTimeUs - w.starts[index]).coerceIn(0, c.outDurationUs)
+        c.framingAt(local)?.let { f ->
+            m.postScale(f.scale, f.scale)
+            m.postTranslate(f.x * wf, f.y * hf)
+        }
+        return m
+    }
+}
+
 /** Zoom y desplazamiento horizontal del autozoom en un momento del clip. */
 fun motionAt(c: Clip, local: Long, len: Long): Pair<Float, Float> {
     val p = (local.toFloat() / len.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -235,10 +272,6 @@ class ClipMotion(private val w: ClipWindows) : androidx.media3.effect.MatrixTran
         m.postScale(scale, scale)
         m.postTranslate(tx, 0f)
         if (c.effect == 5) m.postScale(-1f, 1f)
-        c.framingAt(local)?.let { f ->
-            m.postScale(f.scale, f.scale)
-            m.postTranslate(f.x, f.y)
-        }
         return m
     }
 }
@@ -383,6 +416,7 @@ object VideoEngine {
         val noCompVideo = cut >= 3
         val total = p.totalUs
         val ducks = if (p.duck) p.voices.map { (it.startMs * 1000)..(it.endMs * 1000) } else emptyList()
+        val clipWindows = ClipWindows(p)
         val items = p.clips.mapIndexed { idx, c ->
             val mib = MediaItem.Builder().setUri(c.uri)
             if (c.isImage) {
@@ -415,6 +449,10 @@ object VideoEngine {
             }
             if (!simple && p.fill && (c.focusX != 0.5f || c.focusY != 0.5f) && c.displayW > 0 && c.displayH > 0) {
                 video.add(FocusShift(c.displayW.toFloat() / c.displayH, outW.toFloat() / outH, c.focusX, c.focusY))
+            }
+            if (c.frames.isNotEmpty()) {
+                val ci = cropInfo(c, outW.toFloat() / outH, p.fill)
+                video.add(ClipFraming(clipWindows, idx, ci[0], ci[1]))
             }
             video.add(
                 Presentation.createForWidthAndHeight(

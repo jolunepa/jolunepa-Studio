@@ -644,16 +644,25 @@ fun VideoEditorScreen(
     }
 
     fun onFramingGesture(idx: Int, cx: Float, cy: Float, px: Float, py: Float, zoom: Float) {
-        val fill = st.project.fill
+        val proj = st.project
+        val clip = proj.clips.getOrNull(idx) ?: return
+        val (ow, oh) = proj.outputSize(1080)
+        val ci = cropInfo(clip, ow.toFloat() / oh, proj.fill)
         applyFraming(idx) { cur ->
             val s1 = (cur.scale * zoom).coerceIn(1f, 8f)
             val z = s1 / cur.scale
-            val lim = if (fill) s1 - 1f else s1
-            cur.copy(
-                scale = s1,
-                x = (z * cur.x + cx * (1 - z) + px).coerceIn(-lim, lim),
-                y = (z * cur.y + cy * (1 - z) + py).coerceIn(-lim, lim),
-            )
+            var x = z * cur.x + cx * (1 - z) + px
+            var y = z * cur.y + cy * (1 - z) + py
+            if (proj.fill) {
+                // Sin dejar bordes negros: se puede llegar hasta el borde real de la foto o del vídeo.
+                val lx = s1 / ci[0] - 1f
+                val ly = s1 / ci[1] - 1f
+                x = x.coerceIn(-lx - s1 * ci[2], lx - s1 * ci[2])
+                y = y.coerceIn(-ly - s1 * ci[3], ly - s1 * ci[3])
+            } else {
+                x = x.coerceIn(-s1, s1); y = y.coerceIn(-s1, s1)
+            }
+            cur.copy(scale = s1, x = x, y = y)
         }
     }
 
@@ -1139,14 +1148,14 @@ private fun drawFramed(nc: android.graphics.Canvas, bmp: android.graphics.Bitmap
     val m = android.graphics.Matrix()
     m.setRectToRect(src, dst, android.graphics.Matrix.ScaleToFit.FILL)
     if (c.flip) m.postScale(-1f, 1f, W / 2, H / 2)
-    val (ms, mtx) = motionAt(c, local, c.outDurationUs)
-    m.postScale(ms, ms, W / 2, H / 2)
-    m.postTranslate(mtx * W / 2, 0f)
-    if (c.effect == 5) m.postScale(-1f, 1f, W / 2, H / 2)
     c.framingAt(local)?.let { f ->
         m.postScale(f.scale, f.scale, W / 2, H / 2)
         m.postTranslate(f.x * W / 2, -f.y * H / 2)
     }
+    val (ms, mtx) = motionAt(c, local, c.outDurationUs)
+    m.postScale(ms, ms, W / 2, H / 2)
+    m.postTranslate(mtx * W / 2, 0f)
+    if (c.effect == 5) m.postScale(-1f, 1f, W / 2, H / 2)
     nc.save()
     nc.clipRect(0f, 0f, W, H)
     nc.drawBitmap(bmp, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))

@@ -1,4 +1,2 @@
-Novedades de la versión 1.9.0:
-- Reel automático: el movimiento de cada foto (acercar, alejar, desplazar) ahora se puede retocar. Toca la foto en la línea de tiempo y pulsa «Encuadre»: verás dos puntos, dónde empieza y dónde acaba, y los mueves con los dedos.
-- En vídeos ya hechos, al pulsar «Encuadre» en un clip con autozoom, el autozoom se pasa a esos dos puntos para que puedas ajustarlo.
-- Al cambiar la duración de una foto, sus puntos de encuadre se ajustan solos.
+Novedades de la versión 1.9.1:
+- Encuadre: ahora puedes desplazar de lado a lado un vídeo o una foto horizontal dentro de un reel vertical, sin tener que hacer zoom antes. Llega hasta el borde real de la imagen, sin bordes negros.
