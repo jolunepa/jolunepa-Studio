@@ -1,0 +1,132 @@
+package es.jolunepa.studio
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+data class ExportOptions(
+    val maxSide: Int = 0,
+    val png: Boolean = false,
+    val keepExif: Boolean = true,
+)
+
+object Exporter {
+
+    private val exifTags = listOf(
+        ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL,
+        ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+        ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+        ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
+        ExifInterface.TAG_LENS_MAKE, ExifInterface.TAG_LENS_MODEL,
+        ExifInterface.TAG_EXPOSURE_BIAS_VALUE, ExifInterface.TAG_EXPOSURE_PROGRAM, ExifInterface.TAG_METERING_MODE,
+        ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE,
+        ExifInterface.TAG_ARTIST, ExifInterface.TAG_COPYRIGHT, ExifInterface.TAG_IMAGE_DESCRIPTION,
+        ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP,
+    )
+
+    private fun readExif(ctx: Context, uri: Uri): ExifInterface? {
+        val original = runCatching { MediaStore.setRequireOriginal(uri) }.getOrNull()
+        if (original != null) {
+            runCatching { ctx.contentResolver.openInputStream(original)?.use { return ExifInterface(it) } }
+        }
+        return runCatching { ctx.contentResolver.openInputStream(uri)?.use { ExifInterface(it) } }.getOrNull()
+    }
+
+    /** Texto con los datos de la toma, por ejemplo "1/2000 s · f/6.3 · ISO 800 · 600 mm". */
+    fun exifSummary(ctx: Context, uri: Uri): String {
+        val e = readExif(ctx, uri) ?: return ""
+        val parts = mutableListOf<String>()
+        e.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0).takeIf { it > 0 }?.let {
+            parts.add(if (it >= 1) "${trim(it)} s" else "1/${(1 / it).roundToInt()} s")
+        }
+        e.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0).takeIf { it > 0 }?.let { parts.add("f/${trim(it)}") }
+        e.getAttributeInt(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0).takeIf { it > 0 }?.let { parts.add("ISO $it") }
+        e.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, 0.0).takeIf { it > 0 }?.let { parts.add("${it.roundToInt()} mm") }
+        val model = e.getAttribute(ExifInterface.TAG_MODEL)?.trim()
+        val line = parts.joinToString(" · ")
+        return listOfNotNull(model?.takeIf { it.isNotBlank() }, line.takeIf { it.isNotBlank() }).joinToString("\n")
+    }
+
+    private fun trim(d: Double): String {
+        val s = String.format(Locale.US, "%.1f", d)
+        return if (s.endsWith(".0")) s.dropLast(2) else s
+    }
+
+    /** Genera la foto final y la guarda en Imágenes/jolunepa Studio. */
+    fun export(
+        ctx: Context,
+        uri: Uri,
+        crop: CropState,
+        adjust: Adjust,
+        layers: List<Layer>,
+        ops: List<RetouchOp>,
+        opts: ExportOptions,
+    ): Uri {
+        val full = Imaging.decode(ctx, uri, 0)
+        if (ops.isNotEmpty()) Retouch.applyAll(ctx, full, ops, null)
+        var (ow, oh) = Imaging.outputSize(full.width, full.height, crop)
+        if (opts.maxSide > 0 && max(ow, oh) > opts.maxSide) {
+            val s = opts.maxSide.toFloat() / max(ow, oh)
+            ow = (ow * s).roundToInt().coerceAtLeast(1)
+            oh = (oh * s).roundToInt().coerceAtLeast(1)
+        }
+        val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        Imaging.drawBase(canvas, full, ow.toFloat(), oh.toFloat(), crop, adjust)
+        full.recycle()
+        val lumMap = Bitmap.createScaledBitmap(out, 256, max(1, 256 * oh / ow), true)
+        LayerRender.drawAll(ctx, canvas, ow.toFloat(), oh.toFloat(), layers) { Imaging.averageLum(lumMap, it) }
+        lumMap.recycle()
+        val result = save(ctx, out, opts.png)
+        out.recycle()
+        if (!opts.png && opts.keepExif) copyExif(ctx, uri, result)
+        return result
+    }
+
+    private fun save(ctx: Context, bmp: Bitmap, png: Boolean): Uri {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val name = "jolunepa_studio_$stamp.${if (png) "png" else "jpg"}"
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, if (png) "image/png" else "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/jolunepa Studio")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val resolver = ctx.contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("No se ha podido crear el archivo")
+        resolver.openOutputStream(uri)!!.use {
+            bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (png) 100 else 95, it)
+        }
+        values.clear()
+        values.put(MediaStore.Images.Media.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return uri
+    }
+
+    private fun copyExif(ctx: Context, src: Uri, dst: Uri) {
+        runCatching {
+            val from = readExif(ctx, src) ?: return
+            ctx.contentResolver.openFileDescriptor(dst, "rw")?.use { pfd ->
+                val to = ExifInterface(pfd.fileDescriptor)
+                exifTags.forEach { t -> from.getAttribute(t)?.let { v -> to.setAttribute(t, v) } }
+                to.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+                to.setAttribute(ExifInterface.TAG_SOFTWARE, "jolunepa Studio")
+                to.saveAttributes()
+            }
+        }
+    }
+}

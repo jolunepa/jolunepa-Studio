@@ -1,0 +1,137 @@
+name: Compilar jolunepa Studio
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  modelo:
+    name: Modelo de IA (solo la primera vez)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Subir el modelo LaMa a las descargas si no está
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view modelo-ia --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "El modelo ya está publicado."
+            exit 0
+          fi
+          curl -fL --retry 3 -o lama_fp32.onnx "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
+          ls -la lama_fp32.onnx
+          gh release create modelo-ia lama_fp32.onnx --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "Modelo de IA para el borrado mágico" \
+            --notes "Modelo LaMa (Samsung Research, licencia Apache 2.0) convertido a ONNX por Carve. La app lo descarga una sola vez."
+
+  build:
+    name: Compilar APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Recuperar emojis y fuentes ya preparados
+        id: recursos
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/assets/emoji
+            app/src/main/assets/fonts
+          key: recursos-${{ hashFiles('tools/preparar_recursos.py') }}
+
+      - name: Preparar emojis Fluent 3D y fuentes
+        if: steps.recursos.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          pip install pillow
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/fluentui-emoji.git /tmp/fluent
+          cd /tmp/fluent
+          git sparse-checkout set --no-cone '/assets/*/metadata.json' '/assets/*/3D/*' '/assets/*/Default/3D/*'
+          cd "$GITHUB_WORKSPACE"
+          curl -fsSL -o /tmp/emojibase_es.json "https://cdn.jsdelivr.net/npm/emojibase-data@latest/es/data.json"
+          mkdir -p /tmp/fuentes
+          G=https://raw.githubusercontent.com/google/fonts/main/ofl
+          dl() { curl -fsSL -o "/tmp/fuentes/$2" "$G/$1" || echo "No se pudo descargar $1"; }
+          dl greatvibes/GreatVibes-Regular.ttf "GreatVibes.ttf"
+          dl dancingscript/DancingScript%5Bwght%5D.ttf "DancingScript.ttf"
+          dl pacifico/Pacifico-Regular.ttf "Pacifico.ttf"
+          dl satisfy/Satisfy-Regular.ttf "Satisfy.ttf"
+          dl allura/Allura-Regular.ttf "Allura.ttf"
+          dl sacramento/Sacramento-Regular.ttf "Sacramento.ttf"
+          dl caveat/Caveat%5Bwght%5D.ttf "Caveat.ttf"
+          dl lobster/Lobster-Regular.ttf "Lobster.ttf"
+          dl bebasneue/BebasNeue-Regular.ttf "BebasNeue.ttf"
+          dl montserrat/Montserrat%5Bwght%5D.ttf "Montserrat.ttf"
+          dl oswald/Oswald%5Bwght%5D.ttf "Oswald.ttf"
+          dl playfairdisplay/PlayfairDisplay-Italic%5Bwght%5D.ttf "PlayfairDisplayItalic.ttf"
+          python tools/preparar_recursos.py /tmp/fluent /tmp/emojibase_es.json /tmp/fuentes 2>&1 | tee prep.log
+          du -sh app/src/main/assets/emoji app/src/main/assets/fonts | tee -a prep.log
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Preparar llave de firma
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/llave.jks"
+
+      - name: Compilar APK
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/llave.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+          ls -la app/build/outputs/apk/release/ | tee -a build.log
+
+      - name: Publicar versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(cat version.txt | tr -d '[:space:]')
+          cp app/build/outputs/apk/release/app-release.apk "jolunepa-Studio-v$V.apk"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "La versión v$V ya existe; no se publica de nuevo."
+          elif [ -f no-publicar ]; then
+            echo "Compilación de prueba: no se publica."
+          else
+            gh release create "v$V" "jolunepa-Studio-v$V.apk" --title "jolunepa Studio v$V" --notes-file novedades.txt --latest
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: jolunepa-Studio-apk
+          path: jolunepa-Studio-v*.apk
+
+      - name: Guardar registro de la compilación
+        if: always()
+        run: |
+          mkdir -p /tmp/logs
+          cp build.log /tmp/logs/ 2>/dev/null || echo "sin log" > /tmp/logs/build.log
+          cp prep.log /tmp/logs/ 2>/dev/null || true
+          echo "${{ job.status }} run $GITHUB_RUN_NUMBER" > /tmp/logs/estado.txt
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git checkout --orphan build-logs
+          git rm -rfq . || true
+          git clean -fdxq || true
+          cp /tmp/logs/* .
+          git add -A
+          git commit -qm "Registro de la compilación $GITHUB_RUN_NUMBER"
+          git push -f origin build-logs
