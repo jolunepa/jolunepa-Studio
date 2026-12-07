@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: compilar-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   modelo:
     name: Modelo de IA (solo la primera vez)
@@ -44,7 +48,7 @@ jobs:
 
       - name: Recuperar emojis y fuentes ya preparados
         id: recursos
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             app/src/main/assets/emoji
@@ -78,6 +82,15 @@ jobs:
           dl playfairdisplay/PlayfairDisplay-Italic%5Bwght%5D.ttf "PlayfairDisplayItalic.ttf"
           python tools/preparar_recursos.py /tmp/fluent /tmp/emojibase_es.json /tmp/fuentes 2>&1 | tee prep.log
           du -sh app/src/main/assets/emoji app/src/main/assets/fonts | tee -a prep.log
+
+      - name: Guardar emojis y fuentes para la próxima vez
+        if: steps.recursos.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            app/src/main/assets/emoji
+            app/src/main/assets/fonts
+          key: recursos-${{ hashFiles('tools/preparar_recursos.py') }}
 
       - uses: gradle/actions/setup-gradle@v4
         with:
