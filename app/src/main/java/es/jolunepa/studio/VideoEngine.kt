@@ -156,6 +156,86 @@ class FadeMatrix(
     }
 }
 
+/** Ventanas de tiempo de cada clip en el vídeo final. */
+class ClipWindows(p: VideoProject) {
+    val starts: LongArray
+    val ends: LongArray
+    val clips: List<Clip> = p.clips
+
+    init {
+        var t = 0L
+        starts = LongArray(p.clips.size)
+        ends = LongArray(p.clips.size)
+        p.clips.forEachIndexed { i, c ->
+            starts[i] = t
+            t += c.outDurationUs
+            ends[i] = t
+        }
+    }
+
+    fun indexAt(t: Long): Int {
+        for (i in starts.indices) if (t >= starts[i] && t < ends[i]) return i
+        return starts.size - 1
+    }
+}
+
+/** Autozoom y efectos de movimiento de cada clip (zoom de golpe, pulso, espejo). */
+class ClipMotion(private val w: ClipWindows) : androidx.media3.effect.MatrixTransformation {
+    override fun getMatrix(presentationTimeUs: Long): android.graphics.Matrix {
+        val m = android.graphics.Matrix()
+        val i = w.indexAt(presentationTimeUs)
+        if (i < 0) return m
+        val c = w.clips[i]
+        val len = (w.ends[i] - w.starts[i]).coerceAtLeast(1)
+        val local = presentationTimeUs - w.starts[i]
+        val p = (local.toFloat() / len).coerceIn(0f, 1f)
+        var scale = 1f
+        var tx = 0f
+        when (c.motion) {
+            1 -> scale = 1f + 0.18f * p
+            2 -> scale = 1.18f - 0.18f * p
+            3 -> { scale = 1.15f; tx = 0.13f - 0.26f * p }
+            4 -> { scale = 1.15f; tx = -0.13f + 0.26f * p }
+        }
+        when (c.effect) {
+            6 -> if (local < 500_000) scale *= 1.25f - 0.25f * (local / 500_000f)
+            7 -> scale *= 1f + 0.035f * (1f - kotlin.math.cos(local / 1_000_000.0 * Math.PI * 2 / 0.7).toFloat()) / 2f * 2f
+        }
+        m.postScale(scale, scale)
+        m.postTranslate(tx, 0f)
+        if (c.effect == 5) m.postScale(-1f, 1f)
+        return m
+    }
+}
+
+/** Efectos de color de cada clip (sepia, blanco y negro, parpadeo). */
+class ClipColor(private val w: ClipWindows) : RgbMatrix {
+    private val identity = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+
+    /** Pasa una matriz 3x3 (por filas) a 4x4 por columnas. */
+    private fun m3(r: FloatArray): FloatArray = floatArrayOf(
+        r[0], r[3], r[6], 0f,
+        r[1], r[4], r[7], 0f,
+        r[2], r[5], r[8], 0f,
+        0f, 0f, 0f, 1f,
+    )
+
+    override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
+        val i = w.indexAt(presentationTimeUs)
+        if (i < 0) return identity
+        val local = presentationTimeUs - w.starts[i]
+        return when (w.clips[i].effect) {
+            3 -> m3(floatArrayOf(0.393f, 0.769f, 0.189f, 0.349f, 0.686f, 0.168f, 0.272f, 0.534f, 0.131f))
+            4 -> m3(floatArrayOf(0.299f, 0.587f, 0.114f, 0.299f, 0.587f, 0.114f, 0.299f, 0.587f, 0.114f))
+            8 -> {
+                val f = if ((local / 120_000) % 5 == 0L) 1.6f else 1f
+                m3(floatArrayOf(f, 0f, 0f, 0f, f, 0f, 0f, 0f, f))
+            }
+            else -> identity
+        }
+    }
+}
+
 /** Una capa (firma, texto, emoji) colocada encima del vídeo durante un tiempo. */
 class LayerOverlay(
     private val bitmap: Bitmap,
@@ -256,6 +336,7 @@ object VideoEngine {
         outH: Int,
         overlays: List<TextureOverlay>,
         fps30: Boolean,
+        pips: List<Layer> = emptyList(),
     ): Composition {
         val total = p.totalUs
         val ducks = if (p.duck) p.voices.map { (it.startMs * 1000)..(it.endMs * 1000) } else emptyList()
@@ -295,6 +376,7 @@ object VideoEngine {
                     if (p.fill) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT,
                 ),
             )
+            if (c.effect == 2) video.add(androidx.media3.effect.GaussianBlur(outW / 150f))
             val b = EditedMediaItem.Builder(mib.build())
                 .setDurationUs(c.srcDurationUs)
                 .setEffects(Effects(audio, video))
@@ -302,7 +384,52 @@ object VideoEngine {
             if (!c.isImage && c.muted) b.setRemoveAudio(true)
             b.build()
         }
-        val sequences = mutableListOf(EditedMediaItemSequence.Builder(items).build())
+        val sequences = mutableListOf<EditedMediaItemSequence>()
+        // Vídeos superpuestos: van primero porque el primero se dibuja encima.
+        val pipSettings = mutableListOf<OverlaySettings>()
+        for (l in pips) {
+            val parts = l.path.removePrefix("pip:").split('|')
+            val uri = Uri.parse(parts[0])
+            val startUs = l.startMs * 1000
+            val endUs = (if (l.endMs < 0) total else l.endMs * 1000).coerceAtMost(total)
+            val len = minOf(endUs - startUs, l.srcDurUs - l.trimStartUs)
+            if (len < 100_000) continue
+            val bmpAspect = LayerBitmaps.get(ctx, l.path)?.let { it.width.toFloat() / it.height } ?: (16f / 9f)
+            val pw = ((outW * l.size).toInt() / 2 * 2).coerceAtLeast(2)
+            val ph = ((pw / bmpAspect).toInt() / 2 * 2).coerceAtLeast(2)
+            val transparent = transparentImage(ctx)
+            fun blank(durUs: Long) = EditedMediaItem.Builder(
+                MediaItem.Builder().setUri(Uri.fromFile(transparent)).setImageDurationMs((durUs / 1000).coerceAtLeast(1)).build(),
+            ).setDurationUs(durUs).setFrameRate(30)
+                .setEffects(Effects(emptyList(), listOf<Effect>(Presentation.createForWidthAndHeight(pw, ph, Presentation.LAYOUT_STRETCH_TO_FIT))))
+                .build()
+            val seq = mutableListOf<EditedMediaItem>()
+            if (startUs >= 20_000) seq.add(blank(startUs))
+            seq.add(
+                EditedMediaItem.Builder(
+                    MediaItem.Builder().setUri(uri)
+                        .setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(l.trimStartUs / 1000)
+                                .setEndPositionMs((l.trimStartUs + len) / 1000)
+                                .build(),
+                        ).build(),
+                ).setDurationUs(l.srcDurUs).setRemoveAudio(true)
+                    .setEffects(Effects(emptyList(), listOf<Effect>(Presentation.createForWidthAndHeight(pw, ph, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP))))
+                    .build(),
+            )
+            val rest = total - startUs - len
+            if (rest >= 20_000) seq.add(blank(rest))
+            sequences.add(EditedMediaItemSequence.Builder(seq).build())
+            pipSettings.add(
+                OverlaySettings.Builder()
+                    .setBackgroundFrameAnchor(2f * l.x - 1f, 1f - 2f * l.y)
+                    .setRotationDegrees(-l.rotation)
+                    .setAlphaScale(l.opacity.coerceIn(0f, 1f))
+                    .build(),
+            )
+        }
+        sequences.add(EditedMediaItemSequence.Builder(items).build())
         // Música: se repite hasta cubrir todo el vídeo, sabiendo en qué momento va cada trozo.
         p.music?.let { m ->
             val parts = mutableListOf<EditedMediaItem>()
@@ -359,6 +486,9 @@ object VideoEngine {
             }
         }
         val compVideo = mutableListOf<Effect>()
+        val windows = ClipWindows(p)
+        if (p.clips.any { it.motion != 0 || it.effect in listOf(5, 6, 7) }) compVideo.add(ClipMotion(windows))
+        if (p.clips.any { it.effect in listOf(3, 4, 8) }) compVideo.add(ClipColor(windows))
         compVideo.addAll(filterEffects(p))
         val boundaries = p.clips.indices.filter { it < p.clips.size - 1 && p.clips[it].transitionAfter }.map { p.clipStartUs(it + 1) }
         if (p.videoFadeIn || p.videoFadeOut || boundaries.isNotEmpty()) {
@@ -370,18 +500,27 @@ object VideoEngine {
         if (p.audioFadeIn || p.audioFadeOut) {
             compAudio.add(GainAudioProcessor(1f, if (p.audioFadeIn) 1_500_000L else 0, if (p.audioFadeOut) 1_500_000L else 0, total))
         }
-        return Composition.Builder(sequences)
+        val builder = Composition.Builder(sequences)
+        if (pipSettings.isNotEmpty()) {
+            val full = OverlaySettings.Builder().build()
+            builder.setVideoCompositorSettings(object : androidx.media3.effect.VideoCompositorSettings {
+                override fun getOutputSize(inputSizes: List<androidx.media3.common.util.Size>) = androidx.media3.common.util.Size(outW, outH)
+                override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings =
+                    if (inputId < pipSettings.size) pipSettings[inputId] else full
+            })
+        }
+        return builder
             .setEffects(Effects(compAudio, compVideo))
             .experimentalSetForceAudioTrack(true)
             .build()
     }
 
     /** Dibuja cada capa en su propia imagen y la coloca en su sitio. */
-    fun buildOverlays(ctx: Context, layers: List<Layer>, w: Int, h: Int, lumMap: Bitmap?): List<TextureOverlay> {
+    fun buildOverlays(ctx: Context, layers: List<Layer>, w: Int, h: Int, lumMap: Bitmap?, p: VideoProject? = null): List<TextureOverlay> {
         val W = w.toFloat()
         val H = h.toFloat()
         val out = mutableListOf<TextureOverlay>()
-        layers.filter { it.visible }.forEach { l ->
+        layers.filter { it.visible && it.type != LayerType.PIP }.forEach { l ->
             val (hw, hh) = LayerRender.halfSize(ctx, l, W)
             val a = Math.toRadians(l.rotation.toDouble())
             val pad = W * 0.03f
@@ -401,6 +540,25 @@ object VideoEngine {
             val ay = 1f - 2f * l.y
             out.add(LayerOverlay(bmp, ax, ay, l.startMs * 1000, if (l.endMs < 0) -1 else l.endMs * 1000))
         }
+        // Viñeta: bordes oscuros en los clips que la tengan (debajo de las capas).
+        if (p != null && p.clips.any { it.effect == 1 }) {
+            val vw = (w / 2).coerceAtLeast(2)
+            val vh = (h / 2).coerceAtLeast(2)
+            val v = Bitmap.createBitmap(vw, vh, Bitmap.Config.ARGB_8888)
+            val shader = android.graphics.RadialGradient(
+                vw / 2f, vh / 2f, maxOf(vw, vh) * 0.75f,
+                intArrayOf(0x00000000, 0x00000000, 0xB0000000.toInt()), floatArrayOf(0f, 0.55f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+            Canvas(v).drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), android.graphics.Paint().apply { this.shader = shader })
+            val scaled = Bitmap.createScaledBitmap(v, w, h, true)
+            val win = ClipWindows(p)
+            val vig = mutableListOf<TextureOverlay>()
+            p.clips.forEachIndexed { i, c ->
+                if (c.effect == 1) vig.add(LayerOverlay(scaled, 0f, 0f, win.starts[i], win.ends[i]))
+            }
+            out.addAll(0, vig)
+        }
         return out
     }
 
@@ -413,10 +571,29 @@ object VideoEngine {
         lumMap: Bitmap?,
         onProgress: (Float) -> Unit,
     ): Uri {
+        pipFailed = false
         val (w, h) = p.outputSize(opts.shortSide)
-        val overlays = withContext(Dispatchers.Default) { buildOverlays(ctx, layers, w, h, lumMap) }
-        val composition = buildComposition(ctx, p, w, h, overlays, opts.fps30)
+        val overlays = withContext(Dispatchers.Default) { buildOverlays(ctx, layers, w, h, lumMap, p) }
+        val pips = layers.filter { it.type == LayerType.PIP && it.visible }
         val tmp = File(ctx.cacheDir, "video_${System.currentTimeMillis()}.mp4")
+        try {
+            runTransformer(ctx, buildComposition(ctx, p, w, h, overlays, opts.fps30, pips), tmp, onProgress)
+        } catch (e: Exception) {
+            if (pips.isEmpty()) throw e
+            // Si la superposición falla en este móvil, se guarda sin ella.
+            tmp.delete()
+            pipFailed = true
+            runTransformer(ctx, buildComposition(ctx, p, w, h, overlays, opts.fps30), tmp, onProgress)
+        }
+        onProgress(1f)
+        return saveToMovies(ctx, tmp)
+    }
+
+    /** Se pone a true si la última exportación tuvo que quitar el vídeo superpuesto. */
+    @Volatile
+    var pipFailed = false
+
+    private suspend fun runTransformer(ctx: Context, composition: Composition, tmp: File, onProgress: (Float) -> Unit) {
         withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
                 val handler = Handler(Looper.getMainLooper())
@@ -450,7 +627,9 @@ object VideoEngine {
                 handler.postDelayed(poll, 400)
             }
         }
-        onProgress(1f)
+    }
+
+    private suspend fun saveToMovies(ctx: Context, tmp: File): Uri {
         return withContext(Dispatchers.IO) {
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val values = ContentValues().apply {
@@ -469,6 +648,16 @@ object VideoEngine {
             tmp.delete()
             uri
         }
+    }
+
+    /** Imagen PNG transparente para los huecos del vídeo superpuesto. */
+    fun transparentImage(ctx: Context): File {
+        val f = File(ctx.cacheDir, "transparente.png")
+        if (!f.exists()) {
+            val b = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+            f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        return f
     }
 
     /** Archivo WAV de silencio (44,1 kHz, mono) de al menos esa duración. */

@@ -73,6 +73,17 @@ object LayerBitmaps {
             path.startsWith("emoji:") -> runCatching {
                 ctx.assets.open("emoji/" + path.removePrefix("emoji:") + ".webp").use { android.graphics.BitmapFactory.decodeStream(it) }
             }.getOrNull()
+            path.startsWith("pip:") -> runCatching {
+                val r = android.media.MediaMetadataRetriever()
+                try {
+                    val parts = path.removePrefix("pip:").split('|')
+                    r.setDataSource(ctx, android.net.Uri.parse(parts[0]))
+                    val t = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+                    r.getScaledFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 720)
+                } finally {
+                    r.release()
+                }
+            }.getOrNull()
             else -> Imaging.decodeFile(path, 3000)
         } ?: return null
         cache.put(path, bmp)
@@ -167,8 +178,18 @@ object LayerRender {
         val dh = dw * bmp.height / max(1, bmp.width)
         val p = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         p.alpha = alpha
-        if (autoColor != null) p.colorFilter = PorterDuffColorFilter(autoColor, PorterDuff.Mode.SRC_IN)
+        if (autoColor != null && l.type != LayerType.PIP) p.colorFilter = PorterDuffColorFilter(autoColor, PorterDuff.Mode.SRC_IN)
         c.drawBitmap(bmp, null, RectF(-dw / 2, -dh / 2, dw / 2, dh / 2), p)
+        if (l.type == LayerType.PIP) {
+            val b = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = (w * 0.004f).coerceAtLeast(2f)
+                color = 0xCCFFFFFF.toInt()
+            }
+            c.drawRect(-dw / 2, -dh / 2, dw / 2, dh / 2, b)
+            val t = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCCFFFFFF.toInt(); textSize = (dh * 0.12f).coerceAtLeast(18f) }
+            c.drawText("▶", -dw / 2 + dh * 0.05f, -dh / 2 + dh * 0.16f, t)
+        }
     }
 
     private fun withAlpha(color: Int, alpha: Int): Int {

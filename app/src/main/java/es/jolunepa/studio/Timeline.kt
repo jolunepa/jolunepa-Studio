@@ -44,6 +44,9 @@ sealed class TlHit {
     data class VoiceStart(val id: Long) : TlHit()
     data class VoiceEnd(val id: Long) : TlHit()
     data object MusicBar : TlHit()
+    data object AddSub : TlHit()
+    data object AddVoice : TlHit()
+    data object AddMusic : TlHit()
     data object Empty : TlHit()
 }
 
@@ -71,9 +74,10 @@ fun timelineRows(layers: List<Layer>): List<TlRow> {
     val rows = mutableListOf<TlRow>()
     layers.filter { it.name == "Firma" }.forEach { rows.add(TlRow("Firma", listOf(it))) }
     val subs = layers.filter { it.isSubtitle }
-    if (subs.isNotEmpty()) rows.add(TlRow("Subtít.", subs))
+    rows.add(TlRow("Subtít.", subs))
     layers.filter { it.type == LayerType.TEXT && !it.isSubtitle }.forEach { rows.add(TlRow("Texto", listOf(it))) }
-    layers.filter { it.type != LayerType.TEXT && it.name != "Firma" }.forEach {
+    layers.filter { it.type == LayerType.PIP }.forEach { rows.add(TlRow("Superp.", listOf(it))) }
+    layers.filter { it.type == LayerType.IMAGE && it.name != "Firma" }.forEach {
         rows.add(TlRow(if (it.path.startsWith("emoji:")) "Emoji" else "Imagen", listOf(it)))
     }
     return rows
@@ -106,13 +110,13 @@ fun Timeline(
         }
     }
 
-    val rulerH = 18 * density
-    val videoH = 50 * density
+    val rulerH = 22 * density
+    val videoH = 56 * density
     val musicH = 26 * density
     val gap = 4 * density
     val nRows = timelineRows(st.layers).size
     val rowHNow = (if (nRows > 4) 22 else 26) * density
-    val voiceRow = if (st.project.voices.isNotEmpty()) rowHNow + gap else 0f
+    val voiceRow = rowHNow + gap
     val heightPx = rulerH + nRows * (rowHNow + gap) + videoH + gap * 2 + voiceRow + musicH + gap
     val heightDp = (heightPx / density).dp
 
@@ -127,8 +131,8 @@ fun Timeline(
         fun rowTop(i: Int) = rulerH + i * (rowH + gap)
         val videoTop = rulerH + rows.size * (rowH + gap) + gap
         val voiceTop = videoTop + videoH + gap * 2
-        val hasVoice = st.project.voices.isNotEmpty()
-        val musicTop = voiceTop + (if (hasVoice) rowH + gap else 0f)
+        val hasVoice = true
+        val musicTop = voiceTop + rowH + gap
         val handle = 14 * density
         fun layerEnd(l: Layer) = if (l.endMs < 0) total else l.endMs.toFloat()
     }
@@ -165,6 +169,7 @@ fun Timeline(
                 for (l in row.layers.reversed()) {
                     if (px in g.x(l.startMs.toFloat())..g.x(g.layerEnd(l))) return TlHit.LayerBody(l.id)
                 }
+                if (row.layers.isEmpty() && row.label == "Subtít.") return TlHit.AddSub
                 return TlHit.Empty
             }
         }
@@ -178,9 +183,9 @@ fun Timeline(
             for (v in st.project.voices.reversed()) {
                 if (px in g.x(v.startMs.toFloat())..g.x(v.endMs.toFloat())) return TlHit.VoiceBody(v.id)
             }
-            return TlHit.Empty
+            return if (st.project.voices.isEmpty()) TlHit.AddVoice else TlHit.Empty
         }
-        if (st.project.music != null && py >= g.musicTop && py <= g.musicTop + musicH) return TlHit.MusicBar
+        if (py >= g.musicTop && py <= g.musicTop + musicH) return if (st.project.music != null) TlHit.MusicBar else TlHit.AddMusic
         return TlHit.Empty
     }
 
@@ -231,7 +236,10 @@ fun Timeline(
                                     var e = end
                                     when (hit) {
                                         is TlHit.LayerStart -> s = (s + dMs.toLong()).coerceIn(0, e - 300)
-                                        is TlHit.LayerEnd -> e = (e + dMs.toLong()).coerceIn(s + 300, total)
+                                        is TlHit.LayerEnd -> {
+                                            val maxEnd = if (l.type == LayerType.PIP) minOf(total, s + (l.srcDurUs - l.trimStartUs) / 1000) else total
+                                            e = (e + dMs.toLong()).coerceIn(s + 300, maxEnd.coerceAtLeast(s + 300))
+                                        }
                                         else -> {
                                             val len = e - s
                                             s = (s + dMs.toLong()).coerceIn(0, (total - len).coerceAtLeast(0))
@@ -292,6 +300,24 @@ fun Timeline(
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
             val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 9.5f * density; color = C_GREEN_LIGHT }
             c.drawColor(C_BG)
+            // Franjas de cada pista
+            val lane = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_DARK }
+            val laneLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C_CARD; style = Paint.Style.STROKE; strokeWidth = 1f * density }
+            fun drawLane(top: Float, h: Float, fill: Int = C_DARK) {
+                lane.color = fill
+                val r = RectF(g.labelW + 3 * density, top, W + 20 * density, top + h)
+                c.drawRoundRect(r, 8 * density, 8 * density, lane)
+                c.drawRoundRect(r, 8 * density, 8 * density, laneLine)
+            }
+            g.rows.forEachIndexed { i, _ -> drawLane(g.rowTop(i), g.rowH) }
+            drawLane(g.videoTop - 2 * density, videoH + 4 * density, 0xFF0B1C02.toInt())
+            drawLane(g.voiceTop, g.rowH)
+            drawLane(g.musicTop, musicH)
+            // Fondo de la regla
+            p.color = 0xFF0B1C02.toInt()
+            c.drawRect(g.labelW, 0f, W, rulerH, p)
+            p.color = C_GREEN
+            c.drawRect(g.labelW, rulerH - 1 * density, W, rulerH, p)
             c.save()
             c.clipRect(g.labelW, 0f, W, size.height)
             // Regla
@@ -303,10 +329,14 @@ fun Timeline(
                 else -> 10000
             }
             var t = ((st.positionMs - (g.center - g.labelW) / zoom.pxPerMs) / stepMs).toLong().coerceAtLeast(0) * stepMs
+            val rulerText = Paint(tp).apply { color = 0xFFC0DD97.toInt(); textSize = 10f * density }
             while (g.x(t.toFloat()) < W && t <= g.total + stepMs) {
                 val x = g.x(t.toFloat())
-                if ((t / stepMs) % 2 == 0L) c.drawText(fmtShort(t), x - 10 * density, rulerH - 5 * density, tp)
-                else { p.color = C_GREEN_LIGHT; c.drawCircle(x, rulerH / 2, 1.6f * density, p) }
+                p.color = C_GREEN_LIGHT
+                c.drawRect(x, rulerH - 6 * density, x + 1 * density, rulerH, p)
+                c.drawText(fmtShort(t), x + 3 * density, rulerH - 7 * density, rulerText)
+                val half = x + stepMs / 2f * zoom.pxPerMs
+                c.drawRect(half, rulerH - 3 * density, half + 1 * density, rulerH, p)
                 t += stepMs
             }
             // Capas
@@ -317,6 +347,7 @@ fun Timeline(
                 val x0 = g.x(l.startMs.toFloat())
                 val x1 = g.x(g.layerEnd(l))
                 val (bg, fg) = when {
+                    l.type == LayerType.PIP -> 0xFFC0DD97.toInt() to C_DARK
                     l.name == "Firma" -> C_AMBER_DARK to C_ON_AMBER
                     l.type == LayerType.TEXT -> C_GREEN_LIGHT to C_DARK
                     else -> C_AMBER_LIGHT to C_ON_AMBER
@@ -393,6 +424,10 @@ fun Timeline(
                 c.drawRect(x0 + 1, top + videoH - 13 * density, x0 + tw + 8 * density, top + videoH, p)
                 c.drawText(info, x0 + 4 * density, top + videoH - 3.5f * density, ip)
                 c.restore()
+                if (clip.id != st.selectedClipId) {
+                    val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * density; color = C_TEXT }
+                    c.drawRoundRect(RectF(x0 + 1, top, x1 - 1, top + videoH), 6 * density, 6 * density, bp)
+                }
                 if (clip.id == st.selectedClipId) drawSelection(c, x0, x1, top, top + videoH, density)
                 start += wMs
                 // Botón de transición
@@ -405,6 +440,19 @@ fun Timeline(
                     c.drawText("⇄", bx, cy + 4 * density, sp)
                 }
             }
+            // Pistas vacías con su botón
+            val addP = Paint(tp).apply { color = C_GREEN_LIGHT; textSize = 11f * density }
+            fun addHint(text: String, top: Float, h: Float) {
+                val x = g.labelW + 12 * density
+                val cy = top + h / 2
+                val cp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.3f * density; color = C_GREEN_LIGHT }
+                c.drawCircle(x + 7 * density, cy, 7 * density, cp)
+                c.drawText("+", x + 4 * density, cy + 4 * density, addP)
+                c.drawText(text, x + 20 * density, cy + 4 * density, addP)
+            }
+            g.rows.forEachIndexed { i, row -> if (row.layers.isEmpty() && row.label == "Subtít.") addHint("Añadir subtítulo", g.rowTop(i), g.rowH) }
+            if (st.project.voices.isEmpty()) addHint("Grabar voz", g.voiceTop, g.rowH)
+            if (st.project.music == null) addHint("Añadir música", g.musicTop, musicH)
             // Música
             st.project.music?.let { m ->
                 val top = g.musicTop
@@ -432,13 +480,17 @@ fun Timeline(
             g.rows.forEachIndexed { i, row ->
                 c.drawText(row.label, 4 * density, g.rowTop(i) + g.rowH / 2 + 3.5f * density, lp)
             }
-            if (g.hasVoice) c.drawText("Voz", 4 * density, g.voiceTop + g.rowH / 2 + 3.5f * density, lp)
+            c.drawText("Voz", 4 * density, g.voiceTop + g.rowH / 2 + 3.5f * density, lp)
             c.drawText("Vídeo", 4 * density, g.videoTop + videoH / 2 + 3.5f * density, lp)
-            if (st.project.music != null) c.drawText("Música", 4 * density, g.musicTop + musicH / 2 + 3.5f * density, lp)
+            c.drawText("Música", 4 * density, g.musicTop + musicH / 2 + 3.5f * density, lp)
             // Línea de reproducción
             p.color = C_AMBER_LIGHT
             c.drawRect(g.center - 1 * density, 0f, g.center + 1 * density, size.height, p)
-            c.drawCircle(g.center, 4 * density, 4.5f * density, p)
+            val bt = Paint(tp).apply { color = C_ON_AMBER; textSize = 10f * density; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+            val label = fmtMs(st.positionMs)
+            val bw = bt.measureText(label) + 10 * density
+            c.drawRoundRect(RectF(g.center - bw / 2, 1 * density, g.center + bw / 2, 16 * density), 5 * density, 5 * density, p)
+            c.drawText(label, g.center, 12 * density, bt)
         }
     }
 }

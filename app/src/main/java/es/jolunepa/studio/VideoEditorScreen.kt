@@ -42,6 +42,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.PictureInPicture
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.AddCircleOutline
@@ -126,6 +129,8 @@ enum class VPanel(val title: String) {
     FORMAT("Formato"),
     LAYERS("Capas"),
     SUBS("Subtítulos"),
+    MOTION("Autozoom"),
+    FX("Efectos"),
     VOICE("Volumen de la voz"),
 }
 
@@ -320,6 +325,28 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
         }
     }
 
+    val pickPip = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val clip = withContext(Dispatchers.IO) { VideoEngine.probe(ctx, uri) }
+                if (clip == null || clip.isImage) {
+                    Toast.makeText(ctx, "Elige un vídeo para superponer (las fotos se ponen desde Firma)", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val total = st.project.totalUs / 1000
+                val start = st.positionMs.coerceIn(0, (total - 500).coerceAtLeast(0))
+                val end = start + clip.srcDurationUs / 1000
+                st.addLayer(
+                    Layer(
+                        type = LayerType.PIP, name = "Vídeo superpuesto", path = "pip:$uri|0",
+                        size = 0.42f, x = 0.7f, y = 0.3f, startMs = start, endMs = if (end >= total - 100) -1 else end,
+                        srcDurUs = clip.srcDurationUs,
+                    ),
+                )
+            }
+        }
+    }
+
     val addClips = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { list ->
         if (list.isNotEmpty()) {
             scope.launch {
@@ -459,6 +486,8 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                         VPanel.SOUND -> SoundPanel(st) { startVoice() }
                         VPanel.SUBS -> SubtitlesPanel(st) { ms -> seek(ms) }
                         VPanel.VOICE -> VoicePanel(st)
+                        VPanel.MOTION -> ChoicePanel(st, MOTIONS, "Movimiento suave de cámara durante todo el clip. Queda muy bien en fotos.", { it.motion }) { c, i -> c.copy(motion = i) }
+                        VPanel.FX -> ChoicePanel(st, CLIP_FX, "El efecto se aplica a este clip. Se ve en la vista previa y al guardar.", { it.effect }) { c, i -> c.copy(effect = i) }
                         VPanel.TEXT -> TextPanel(st)
                         VPanel.FIRMA -> FirmaPanel(st)
                         VPanel.EMOJI -> EmojiPanel(st)
@@ -490,6 +519,9 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                             is TlHit.VoiceStart -> { clearSelection(); st.selectedVoiceId = hit.id }
                             is TlHit.VoiceEnd -> { clearSelection(); st.selectedVoiceId = hit.id }
                             TlHit.MusicBar -> { clearSelection(); musicSelected = true }
+                            TlHit.AddSub -> { clearSelection(); panel = VPanel.SUBS }
+                            TlHit.AddVoice -> startVoice()
+                            TlHit.AddMusic -> { clearSelection(); panel = VPanel.SOUND }
                             TlHit.Empty -> clearSelection()
                         }
                     }
@@ -507,6 +539,8 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                     if (!clip.isImage) VTool("Velocidad", Icons.Outlined.Speed) { panel = VPanel.SPEED } else null,
                     if (!clip.isImage) VTool("Volumen", Icons.AutoMirrored.Outlined.VolumeUp) { panel = VPanel.VOLUME } else null,
                     if (clip.isImage) VTool("Duración", Icons.Outlined.Timer) { panel = VPanel.DURATION } else null,
+                    VTool("Autozoom", Icons.Outlined.ZoomIn) { panel = VPanel.MOTION },
+                    VTool("Efectos", Icons.Outlined.AutoAwesome) { panel = VPanel.FX },
                     VTool("Girar", Icons.Outlined.RotateRight) { st.change { pr -> pr }; st.updateClip(clip.id) { it.copy(rotation = (it.rotation + 90) % 360) } },
                     VTool("Voltear", Icons.Outlined.Flip) { st.change { pr -> pr }; st.updateClip(clip.id) { it.copy(flip = !it.flip) } },
                     VTool("Mover ←", Icons.Outlined.ChevronLeft) { st.moveClip(clip.id, right = false) },
@@ -552,6 +586,9 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                     VTool("Voz", Icons.Outlined.Mic) { startVoice() },
                     VTool("Audio", Icons.Outlined.MusicNote) { panel = VPanel.SOUND },
                     VTool("Subtítulos", Icons.Outlined.Subtitles) { panel = VPanel.SUBS },
+                    VTool("Superponer", Icons.Outlined.PictureInPicture) {
+                        pickPip.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    },
                     VTool("Texto", Icons.Outlined.TextFields) { panel = VPanel.TEXT },
                     VTool("Firma", Icons.Outlined.Draw) { panel = VPanel.FIRMA },
                     VTool("Emojis", Icons.Outlined.EmojiEmotions) { panel = VPanel.EMOJI },
@@ -570,7 +607,7 @@ fun VideoEditorScreen(uris: List<Uri>, template: Template?, onClose: () -> Unit)
                         Text(
                             when {
                                 clip != null -> "Clip ${st.project.clips.indexOfFirst { it.id == clip.id } + 1}"
-                                layer != null -> if (layer.isSubtitle) "Subtítulo" else if (layer.type == LayerType.TEXT) "Texto" else "Capa"
+                                layer != null -> if (layer.isSubtitle) "Subtítulo" else if (layer.type == LayerType.TEXT) "Texto" else if (layer.type == LayerType.PIP) "Superp." else "Capa"
                                 voice != null -> "Voz"
                                 else -> "Música"
                             },
@@ -862,6 +899,31 @@ private fun FormatPanel(st: VideoState, showSafe: Boolean, onSafe: (Boolean) -> 
 }
 
 @Composable
+private fun ChoicePanel(
+    st: VideoState,
+    options: List<String>,
+    hint: String,
+    current: (Clip) -> Int,
+    set: (Clip, Int) -> Clip,
+) {
+    VCol {
+        val c = st.selectedClip ?: return@VCol
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEachIndexed { i, label ->
+                Pill(label, current(c) == i) { st.change { p -> p }; st.updateClip(c.id) { set(it, i) } }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(hint, color = C.Sub, fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
+        Pill("Aplicar a todos los clips", false) {
+            val v = current(c)
+            st.change { p -> p.copy(clips = p.clips.map { set(it, v) }) }
+        }
+    }
+}
+
+@Composable
 private fun VoicePanel(st: VideoState) {
     VCol {
         val v = st.selectedVoice ?: return@VCol
@@ -1012,7 +1074,10 @@ fun VideoSaveDialog(st: VideoState, onDismiss: () -> Unit, onFinished: () -> Uni
             SoftButton("Cancelar", modifier = Modifier.weight(1f), bg = C.Card2, onClick = onDismiss)
             AmberButton("Guardar", modifier = Modifier.weight(1f)) {
                 if (asTemplate) {
-                    Store.saveTemplate(ctx, tName.ifBlank { "Mi plantilla" }, st.project.preset.aspect(), st.layers.map { it.copy(startMs = 0, endMs = -1) })
+                    Store.saveTemplate(
+                        ctx, tName.ifBlank { "Mi plantilla" }, st.project.preset.aspect(),
+                        st.layers.filter { it.type != LayerType.PIP && !it.isSubtitle }.map { it.copy(startMs = 0, endMs = -1) },
+                    )
                 }
                 progress = 0f
                 error = null
@@ -1021,7 +1086,11 @@ fun VideoSaveDialog(st: VideoState, onDismiss: () -> Unit, onFinished: () -> Uni
                         VideoEngine.export(ctx, st.project, st.layers.toList(), VideoExportOptions(res, fps30), st.lumMap) { p -> progress = p }
                     }
                     progress = null
-                    out.onSuccess { result = it; st.dirty = false }
+                    out.onSuccess {
+                        result = it
+                        st.dirty = false
+                        if (VideoEngine.pipFailed) Toast.makeText(ctx, "Este móvil no ha podido hacer la superposición: el vídeo se ha guardado sin ella.", Toast.LENGTH_LONG).show()
+                    }
                     out.onFailure { error = "No se ha podido guardar el vídeo. Prueba con menos calidad. (${it.message})" }
                 }
             }

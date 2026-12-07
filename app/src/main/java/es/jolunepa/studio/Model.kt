@@ -29,6 +29,8 @@ val SUB_STYLES = listOf(
 object LayerType {
     const val TEXT = "text"
     const val IMAGE = "image"
+    /** Vídeo superpuesto encima del principal. */
+    const val PIP = "pip"
 }
 
 /**
@@ -66,6 +68,9 @@ data class Layer(
     val bgStyle: Int = 0,
     val bgColor: Int = 0xFF000000.toInt(),
     val bgOpacity: Float = 0.6f,
+    /** Solo vídeo superpuesto: duración del archivo y desde dónde empieza. */
+    val srcDurUs: Long = 0,
+    val trimStartUs: Long = 0,
 ) {
     val isSubtitle: Boolean get() = name == SUBTITLE
 
@@ -74,6 +79,7 @@ data class Layer(
     fun label(): String = when {
         name.isNotBlank() -> name
         type == LayerType.TEXT -> text.ifBlank { "Texto" }
+        type == LayerType.PIP -> "Vídeo superpuesto"
         else -> "Imagen"
     }
 
@@ -85,6 +91,7 @@ data class Layer(
         put("size", size.toDouble()); put("rotation", rotation.toDouble()); put("opacity", opacity.toDouble())
         put("visible", visible); put("flip", flip)
         put("startMs", startMs); put("endMs", endMs)
+        put("srcDurUs", srcDurUs); put("trimStartUs", trimStartUs)
         put("bgStyle", bgStyle); put("bgColor", bgColor); put("bgOpacity", bgOpacity.toDouble())
     }
 
@@ -114,6 +121,8 @@ data class Layer(
             bgStyle = o.optInt("bgStyle", 0),
             bgColor = o.optInt("bgColor", 0xFF000000.toInt()),
             bgOpacity = o.optDouble("bgOpacity", 0.6).toFloat(),
+            srcDurUs = o.optLong("srcDurUs", 0),
+            trimStartUs = o.optLong("trimStartUs", 0),
         )
     }
 }

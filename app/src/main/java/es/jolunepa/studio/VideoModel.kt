@@ -20,6 +20,10 @@ data class Clip(
     val flip: Boolean = false,
     /** Fundido a negro al pasar al clip siguiente. */
     val transitionAfter: Boolean = false,
+    /** Autozoom: índice de MOTIONS. */
+    val motion: Int = 0,
+    /** Efecto: índice de CLIP_FX. */
+    val effect: Int = 0,
 ) {
     /** Lo que dura en el vídeo final. */
     val outDurationUs: Long
@@ -43,6 +47,9 @@ data class VoiceClip(
     val outUs: Long get() = (trimEndUs - trimStartUs).coerceAtLeast(1)
     val endMs: Long get() = startMs + outUs / 1000
 }
+
+val MOTIONS = listOf("Ninguno", "Acercar", "Alejar", "Desplazar ←", "Desplazar →")
+val CLIP_FX = listOf("Ninguno", "Viñeta", "Desenfoque", "Sepia", "Blanco y negro", "Espejo", "Zoom de golpe", "Pulso", "Parpadeo")
 
 data class Music(val uri: Uri, val name: String, val durationUs: Long, val volume: Float = 0.8f)
 

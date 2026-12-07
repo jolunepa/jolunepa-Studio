@@ -1,5 +1,5 @@
-Novedades de la versión 1.3.0:
-- Voz en off: pon la línea donde quieras, pulsa «Voz» y graba tras una cuenta atrás de 3 segundos. Cada grabación aparece en su pista «Voz»: muévela, recórtala o cambia su volumen.
-- La música y el sonido del vídeo bajan solos mientras hablas (se puede quitar).
-- Subtítulos: añádelos en el momento que quieras, colócalos donde quieras y elige su forma: clásico, contorno, cine, banda, bocadillo, etiqueta, marcador o naturaleza. Todos en su propia pista.
-- Textos con fondo (caja, banda, bocadillo, etiqueta y marcador), también en las fotos.
+Novedades de la versión 1.4.0:
+- Línea de tiempo más clara: cada pista con su franja, regla con segundos, el tiempo exacto sobre la línea ámbar y las pistas vacías con su «+ Añadir» (subtítulos, voz y música).
+- Superponer: pon un vídeo encima de otro, en una ventana que mueves, giras y cambias de tamaño con los dedos. (En pruebas: si algún móvil no puede, se guarda sin la superposición y te avisa.)
+- Autozoom en cada clip: acercar, alejar o desplazarse; ideal para reels con fotos.
+- Efectos por clip: viñeta, desenfoque, sepia, blanco y negro, espejo, zoom de golpe, pulso y parpadeo. Se pueden aplicar a todos los clips a la vez.

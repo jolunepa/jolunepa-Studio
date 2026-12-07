@@ -140,7 +140,7 @@ class VideoState : LayerHost {
         pushHistory()
         val total = project.totalUs / 1000
         // La firma sale todo el vídeo; textos y emojis, unos segundos desde donde estás.
-        val placed = if (l.name != "Firma" && l.startMs == 0L && l.endMs < 0 && total > 0) {
+        val placed = if (l.name != "Firma" && l.type != LayerType.PIP && l.startMs == 0L && l.endMs < 0 && total > 0) {
             val start = positionMs.coerceIn(0, (total - 500).coerceAtLeast(0))
             val end = start + 4000
             l.copy(startMs = start, endMs = if (end >= total - 100) -1 else end)

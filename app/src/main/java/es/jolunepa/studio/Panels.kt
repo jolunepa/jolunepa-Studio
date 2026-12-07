@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Healing
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Visibility
@@ -125,7 +126,7 @@ fun LayersPanel(st: LayerHost) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    if (l.type == LayerType.TEXT) Icons.Outlined.TextFields else Icons.Outlined.Image, null,
+                    when (l.type) { LayerType.TEXT -> Icons.Outlined.TextFields; LayerType.PIP -> Icons.Outlined.Movie; else -> Icons.Outlined.Image }, null,
                     tint = C.AmberLight, modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -176,17 +177,17 @@ fun LayerCommon(st: LayerHost, s: Layer) {
         )
     }
     LabeledSlider("Opacidad", s.opacity, 0f..1f, { v -> st.beginEdit(); st.updateSelected { it.copy(opacity = v) } }, { st.endEdit() })
-    if (s.type == LayerType.IMAGE) {
+    if (s.type != LayerType.TEXT) {
         LabeledSlider("Tamaño", s.size, 0.02f..1.2f, { v -> st.beginEdit(); st.updateSelected { it.copy(size = v) } }, { st.endEdit() })
     }
     LabeledSlider("Giro", s.rotation, -180f..180f, { v -> st.beginEdit(); st.updateSelected { it.copy(rotation = v) } }, { st.endEdit() }) { "${it.toInt()}°" }
     Spacer(Modifier.height(4.dp))
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Pill(if (s.auto) "✓ Auto blanco/negro" else "Auto blanco/negro", s.auto) {
+        if (s.type != LayerType.PIP) Pill(if (s.auto) "✓ Auto blanco/negro" else "Auto blanco/negro", s.auto) {
             st.pushHistory(); st.updateSelected { it.copy(auto = !it.auto) }
         }
         SmallAction("Centrar", Icons.Outlined.CenterFocusStrong) { st.pushHistory(); st.updateSelected { it.copy(x = 0.5f, rotation = 0f) } }
-        SmallAction("Voltear", Icons.Outlined.Flip) { st.pushHistory(); st.updateSelected { it.copy(flip = !it.flip) } }
+        if (s.type != LayerType.PIP) SmallAction("Voltear", Icons.Outlined.Flip) { st.pushHistory(); st.updateSelected { it.copy(flip = !it.flip) } }
         SmallAction("Duplicar", Icons.Outlined.ContentCopy) {
             st.addLayer(s.copy(id = newId(), x = (s.x + 0.04f).coerceAtMost(1f), y = (s.y - 0.04f).coerceAtLeast(0f)))
         }
