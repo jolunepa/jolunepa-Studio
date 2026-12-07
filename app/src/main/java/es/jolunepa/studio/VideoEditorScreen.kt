@@ -158,6 +158,11 @@ fun VideoEditorScreen(
     var player by remember { mutableStateOf<CompositionPlayer?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf(false) }
+    // 0 = vista previa completa, 1 = simplificada, 2 = fotogramas sueltos (si el móvil no puede con el vídeo)
+    var previewLevel by remember { mutableStateOf(0) }
+    var previewMsg by remember { mutableStateOf<String?>(null) }
+    var stillFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var stillPlaying by remember { mutableStateOf(false) }
     var askExit by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
     var showSafe by remember { mutableStateOf(true) }
@@ -215,7 +220,7 @@ fun VideoEditorScreen(
     }
 
     // Reproductor de vista previa: se rehace cuando cambia el proyecto.
-    LaunchedEffect(st.project, loading) {
+    LaunchedEffect(st.project, loading, previewLevel) {
         if (loading) return@LaunchedEffect
         delay(300)
         val proj = st.project
@@ -225,13 +230,17 @@ fun VideoEditorScreen(
         old?.release()
         player = null
         if (proj.clips.isEmpty()) return@LaunchedEffect
+        val level = previewLevel
+        if (level >= 2) { previewError = true; return@LaunchedEffect }
         try {
             val (w, h) = proj.outputSize(720)
-            val comp = VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false)
+            val comp = VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 1)
             val p = CompositionPlayer.Builder(ctx).build()
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    previewError = true
+                    val cause = generateSequence(error as Throwable) { it.cause }.last()
+                    previewMsg = "${error.errorCodeName}: ${cause.javaClass.simpleName} ${cause.message ?: ""}".take(220)
+                    if (previewLevel == level) previewLevel = level + 1
                 }
             })
             p.setComposition(comp)
@@ -239,11 +248,40 @@ fun VideoEditorScreen(
             p.prepare()
             p.seekTo(pos.coerceIn(0, proj.totalUs / 1000))
             p.playWhenReady = wasPlaying
-            previewError = false
+            previewError = level > 0
             player = p
         } catch (e: Throwable) {
-            previewError = true
+            previewMsg = "${e.javaClass.simpleName}: ${e.message ?: ""}".take(220)
+            previewLevel = level + 1
         }
+    }
+
+    // Modo de fotogramas sueltos: se muestra la imagen del punto en el que estás.
+    val stillBucket = if (previewLevel >= 2) st.positionMs / 200 else -1L
+    LaunchedEffect(stillBucket, st.project.clips) {
+        if (stillBucket < 0) { stillFrame = null; return@LaunchedEffect }
+        delay(40)
+        val proj = st.project
+        val posUs = st.positionMs * 1000
+        val idx = proj.clips.indices.lastOrNull { proj.clipStartUs(it) <= posUs } ?: return@LaunchedEffect
+        val c = proj.clips[idx]
+        val at = c.trimStartUs + ((posUs - proj.clipStartUs(idx)) * (if (c.isImage) 0f else c.speed)).toLong()
+        withContext(Dispatchers.IO) { VideoEngine.frame(ctx, c, at.coerceIn(c.trimStartUs, c.trimEndUs), 720) }?.let { stillFrame = it }
+    }
+    LaunchedEffect(stillPlaying) {
+        if (!stillPlaying) return@LaunchedEffect
+        isPlaying = true
+        var last = System.currentTimeMillis()
+        val total = st.project.totalUs / 1000
+        if (st.positionMs >= total - 150) st.positionMs = 0
+        while (isActive && stillPlaying) {
+            delay(50)
+            val now = System.currentTimeMillis()
+            if (!st.scrubbing) st.positionMs = (st.positionMs + (now - last)).coerceAtMost(total)
+            last = now
+            if (st.positionMs >= total) stillPlaying = false
+        }
+        isPlaying = false
     }
 
     LaunchedEffect(player) {
@@ -545,6 +583,7 @@ fun VideoEditorScreen(
     }
 
     fun togglePlay() {
+        if (previewLevel >= 2 && player == null) { stillPlaying = !stillPlaying; return }
         val p = player ?: return
         if (p.isPlaying) p.pause() else {
             if (st.positionMs >= st.project.totalUs / 1000 - 150) p.seekTo(0)
@@ -596,7 +635,7 @@ fun VideoEditorScreen(
                     addClips.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                 }
             } else {
-                VideoPreview(st, surfaceView, showSafe)
+                VideoPreview(st, surfaceView, showSafe, if (previewLevel >= 2) stillFrame else null)
                 if (countdown > 0) {
                     Box(Modifier.size(120.dp).clip(RoundedCornerShape(60.dp)).background(Color(0xAA000000)), contentAlignment = Alignment.Center) {
                         Text("$countdown", color = C.Amber, fontSize = 60.sp, fontWeight = FontWeight.Medium)
@@ -613,11 +652,18 @@ fun VideoEditorScreen(
                     }
                 }
                 if (previewError) {
-                    Text(
-                        "La vista previa no está disponible en este móvil, pero puedes seguir editando y guardar.",
-                        color = C.AmberLight, fontSize = 12.sp,
-                        modifier = Modifier.align(Alignment.BottomCenter).background(C.Bg).padding(6.dp),
-                    )
+                    var showDetail by remember { mutableStateOf(false) }
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC173404)).clickable { showDetail = !showDetail }.padding(6.dp),
+                    ) {
+                        Text(
+                            if (previewLevel >= 2) "Vista previa por fotogramas (el móvil no puede reproducir el montaje). Al guardar, el vídeo sale completo."
+                            else "Vista previa simplificada: sin efectos ni música. Al guardar, el vídeo sale completo.",
+                            color = C.AmberLight, fontSize = 12.sp,
+                        )
+                        val m = previewMsg
+                        if (showDetail && m != null) Text(m, color = C.Soft, fontSize = 10.sp)
+                    }
                 }
             }
         }
@@ -865,7 +911,7 @@ private fun TopChip(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun VideoPreview(st: VideoState, surfaceView: SurfaceView, showSafe: Boolean) {
+private fun VideoPreview(st: VideoState, surfaceView: SurfaceView, showSafe: Boolean, still: android.graphics.Bitmap? = null) {
     val ctx = LocalContext.current
     val (ow, oh) = st.project.outputSize(1080)
     val ratio = ow.toFloat() / oh
@@ -873,7 +919,14 @@ private fun VideoPreview(st: VideoState, surfaceView: SurfaceView, showSafe: Boo
         val boxRatio = maxWidth.value / maxHeight.value
         val (wDp, hDp) = if (ratio > boxRatio) maxWidth to (maxWidth / ratio) else (maxHeight * ratio) to maxHeight
         Box(Modifier.size(wDp, hDp).background(Color.Black)) {
-            AndroidView(factory = { surfaceView }, modifier = Modifier.fillMaxSize())
+            if (still != null) {
+                androidx.compose.foundation.Image(
+                    still.asImageBitmap(), null, Modifier.fillMaxSize(),
+                    contentScale = if (st.project.fill) androidx.compose.ui.layout.ContentScale.Crop else androidx.compose.ui.layout.ContentScale.Fit,
+                )
+            } else {
+                AndroidView(factory = { surfaceView }, modifier = Modifier.fillMaxSize())
+            }
             Canvas(
                 Modifier.fillMaxSize().pointerInput(wDp, hDp) {
                     val W = size.width.toFloat()

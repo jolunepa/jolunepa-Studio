@@ -354,6 +354,7 @@ object VideoEngine {
         overlays: List<TextureOverlay>,
         fps30: Boolean,
         pips: List<Layer> = emptyList(),
+        simple: Boolean = false,
     ): Composition {
         val total = p.totalUs
         val ducks = if (p.duck) p.voices.map { (it.startMs * 1000)..(it.endMs * 1000) } else emptyList()
@@ -371,15 +372,15 @@ object VideoEngine {
             }
             val audio = mutableListOf<AudioProcessor>()
             val video = mutableListOf<Effect>()
-            if (!c.isImage && c.speed != 1f) {
+            if (!simple && !c.isImage && c.speed != 1f) {
                 val pair = Effects.createExperimentalSpeedChangingEffect(ConstantSpeed(c.speed))
                 audio.add(pair.first)
                 video.add(pair.second)
             }
-            if (!c.isImage && !c.muted && (c.volume != 1f || ducks.isNotEmpty())) {
+            if (!simple && !c.isImage && !c.muted && (c.volume != 1f || ducks.isNotEmpty())) {
                 audio.add(GainAudioProcessor(c.volume, offsetUs = p.clipStartUs(idx), ducks = ducks))
             }
-            if (c.rotation != 0 || c.flip) {
+            if (!simple && (c.rotation != 0 || c.flip)) {
                 video.add(
                     ScaleAndRotateTransformation.Builder()
                         .setScale(if (c.flip) -1f else 1f, 1f)
@@ -387,7 +388,7 @@ object VideoEngine {
                         .build(),
                 )
             }
-            if (p.fill && (c.focusX != 0.5f || c.focusY != 0.5f) && c.displayW > 0 && c.displayH > 0) {
+            if (!simple && p.fill && (c.focusX != 0.5f || c.focusY != 0.5f) && c.displayW > 0 && c.displayH > 0) {
                 video.add(FocusShift(c.displayW.toFloat() / c.displayH, outW.toFloat() / outH, c.focusX, c.focusY))
             }
             video.add(
@@ -396,7 +397,7 @@ object VideoEngine {
                     if (p.fill) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT,
                 ),
             )
-            if (c.effect == 2) video.add(androidx.media3.effect.GaussianBlur(outW / 150f))
+            if (!simple && c.effect == 2) video.add(androidx.media3.effect.GaussianBlur(outW / 150f))
             val b = EditedMediaItem.Builder(mib.build())
                 .setDurationUs(c.srcDurationUs)
                 .setEffects(Effects(audio, video))
@@ -451,7 +452,7 @@ object VideoEngine {
         }
         sequences.add(EditedMediaItemSequence.Builder(items).build())
         // Música: se repite hasta cubrir todo el vídeo, sabiendo en qué momento va cada trozo.
-        p.music?.let { m ->
+        p.music?.takeIf { !simple }?.let { m ->
             val parts = mutableListOf<EditedMediaItem>()
             var at = 0L
             while (at < total && m.durationUs > 0 && parts.size < 200) {
@@ -472,7 +473,7 @@ object VideoEngine {
             if (parts.isNotEmpty()) sequences.add(EditedMediaItemSequence.Builder(parts).build())
         }
         // Voz en off: cada grabación en su pista, con silencio antes y después.
-        if (p.voices.isNotEmpty()) {
+        if (!simple && p.voices.isNotEmpty()) {
             val silence = ensureSilence(ctx, total)
             val silenceDur = silenceDurationUs(silence)
             fun silenceItem(lenUs: Long) = EditedMediaItem.Builder(
@@ -506,6 +507,10 @@ object VideoEngine {
             }
         }
         val compVideo = mutableListOf<Effect>()
+        val compAudio = mutableListOf<AudioProcessor>()
+        if (simple) {
+            return Composition.Builder(sequences).setEffects(Effects(compAudio, compVideo)).build()
+        }
         val windows = ClipWindows(p)
         if (p.clips.any { it.motion != 0 || it.effect in listOf(5, 6, 7) }) compVideo.add(ClipMotion(windows))
         if (p.clips.any { it.effect in listOf(3, 4, 8) }) compVideo.add(ClipColor(windows))
@@ -516,7 +521,6 @@ object VideoEngine {
         }
         if (overlays.isNotEmpty()) compVideo.add(OverlayEffect(overlays))
         if (fps30) compVideo.add(FrameDropEffect.createDefaultFrameDropEffect(30f))
-        val compAudio = mutableListOf<AudioProcessor>()
         if (p.audioFadeIn || p.audioFadeOut) {
             compAudio.add(GainAudioProcessor(1f, if (p.audioFadeIn) 1_500_000L else 0, if (p.audioFadeOut) 1_500_000L else 0, total))
         }

@@ -1,5 +1,4 @@
-Novedades de la versión 1.6.0:
-- Audio MP3 de un enlace: pega un enlace de YouTube, TikTok, Instagram o Facebook y la app saca el audio en MP3 (128, 192 o 320 kbps), entero o solo un trozo.
-- También desde la app de YouTube o TikTok: Compartir › jl Studio.
-- El MP3 se guarda en Música › jolunepa Studio y puedes usarlo directamente como música de un vídeo o de un reel automático.
-- La primera vez tarda un poco más porque prepara y actualiza el descargador.
+Novedades de la versión 1.6.1:
+- Vista previa de vídeo más resistente: si el móvil no puede reproducir el montaje completo, la app prueba una vista previa simplificada y, si tampoco puede, enseña los fotogramas uno a uno.
+- El vídeo guardado sale siempre completo, con efectos, música y voz.
+- Si tocas el aviso de la vista previa, aparece el motivo técnico (útil para arreglarlo).
