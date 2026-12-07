@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -53,7 +54,7 @@ import kotlin.math.roundToLong
 
 /** Reel automático: eliges fotos (y vídeos), música y estilo, y la app lo monta. */
 @Composable
-fun ReelScreen(onBack: () -> Unit, onCreated: (VideoProject, List<Layer>) -> Unit) {
+fun ReelScreen(initialMusic: Uri? = null, onBack: () -> Unit, onCreated: (VideoProject, List<Layer>) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var media by remember { mutableStateOf<List<Uri>>(emptyList()) }
@@ -70,6 +71,13 @@ fun ReelScreen(onBack: () -> Unit, onCreated: (VideoProject, List<Layer>) -> Uni
     var busy by remember { mutableStateOf<String?>(null) }
 
     BackHandler(onBack = onBack)
+    LaunchedEffect(initialMusic) {
+        val u = initialMusic ?: return@LaunchedEffect
+        val name = runCatching {
+            ctx.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull() ?: "Música"
+        music = withContext(Dispatchers.IO) { VideoEngine.probeAudio(ctx, u, name) }
+    }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(60)) { list ->
         if (list.isNotEmpty()) {

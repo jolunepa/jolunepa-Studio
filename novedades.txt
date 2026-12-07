@@ -1,9 +1,5 @@
-Novedades de la versión 1.5.0:
-- Mis proyectos de vídeo: los montajes se guardan solos y puedes seguirlos otro día desde Inicio.
-- Reel automático: elige fotos, música y estilo, y la app monta el reel al ritmo de la canción, con autozoom, fundidos, tu firma y cada ave bien encuadrada.
-- Sacar foto de un vídeo: guarda el fotograma que quieras y ábrelo para firmarlo.
-- Carrusel panorámico: parte una foto apaisada en 2 a 5 fotos que encajan al deslizar en Instagram.
-- Miniaturas de YouTube: tres estilos de portada de 1280 × 720 con título grande.
-- Encuadrar en el ave: la app busca el ave en la foto o el clip y la centra al recortar.
-- Mejora automática con un toque, en fotos y en vídeo.
-- Subtítulos automáticos de tu voz en off (Android 13 o superior).
+Novedades de la versión 1.6.0:
+- Audio MP3 de un enlace: pega un enlace de YouTube, TikTok, Instagram o Facebook y la app saca el audio en MP3 (128, 192 o 320 kbps), entero o solo un trozo.
+- También desde la app de YouTube o TikTok: Compartir › jl Studio.
+- El MP3 se guarda en Música › jolunepa Studio y puedes usarlo directamente como música de un vídeo o de un reel automático.
+- La primera vez tarda un poco más porque prepara y actualiza el descargador.

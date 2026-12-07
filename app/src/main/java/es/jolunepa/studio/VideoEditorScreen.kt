@@ -144,6 +144,7 @@ fun VideoEditorScreen(
     template: Template?,
     projectId: String? = null,
     prebuilt: Pair<VideoProject, List<Layer>>? = null,
+    musicUri: Uri? = null,
     onEditPhoto: (Uri) -> Unit = {},
     onClose: () -> Unit,
 ) {
@@ -200,6 +201,13 @@ fun VideoEditorScreen(
             st.layers.addAll(template.layers.map { it.copy(id = newId()) })
         } else if (clips.firstOrNull()?.let { it.displayW > it.displayH } == true) {
             proj = proj.copy(preset = VideoPreset.YOUTUBE)
+        }
+        if (musicUri != null) {
+            val name = runCatching {
+                ctx.contentResolver.query(musicUri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            }.getOrNull() ?: "Música"
+            withContext(Dispatchers.IO) { VideoEngine.probeAudio(ctx, musicUri, name) }?.let { proj = proj.copy(music = it) }
         }
         st.project = proj
         loading = false

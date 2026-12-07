@@ -1,5 +1,7 @@
 package es.jolunepa.studio
 
+import android.content.Intent
+
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.ui.graphics.asImageBitmap
@@ -87,16 +90,33 @@ sealed class Screen {
         val template: Template?,
         val projectId: String? = null,
         val prebuilt: Pair<VideoProject, List<Layer>>? = null,
+        val music: Uri? = null,
     ) : Screen()
-    data object Reel : Screen()
+    data class Reel(val music: Uri? = null) : Screen()
+    data class AudioLink(val url: String? = null) : Screen()
     data class Carousel(val uri: Uri) : Screen()
     data class VideoBatch(val uris: List<Uri>, val template: Template) : Screen()
     data object About : Screen()
 }
 
+/** Enlace recibido desde «Compartir» en YouTube, TikTok, etc. */
+object SharedLink { val url = androidx.compose.runtime.mutableStateOf<String?>(null) }
+
 class MainActivity : ComponentActivity() {
+    private fun readShare(i: Intent?) {
+        if (i?.action == Intent.ACTION_SEND) {
+            LinkAudio.extractUrl(i.getStringExtra(Intent.EXTRA_TEXT))?.let { SharedLink.url.value = it }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readShare(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) readShare(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -114,6 +134,13 @@ fun App() {
     LaunchedEffect(Unit) {
         release = withContext(Dispatchers.IO) { Updater.check() }
     }
+    val shared = SharedLink.url.value
+    LaunchedEffect(shared) {
+        if (shared != null) {
+            if (screen != Screen.Welcome) screen = Screen.AudioLink(shared)
+            SharedLink.url.value = null
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(C.Bg).safeDrawingPadding()) {
         when (val s = screen) {
@@ -126,7 +153,8 @@ fun App() {
                 onFirmas = { screen = Screen.Firmas },
                 onAbout = { screen = Screen.About },
                 onProject = { id -> screen = Screen.VideoEditor(emptyList(), null, projectId = id) },
-                onReel = { screen = Screen.Reel },
+                onReel = { screen = Screen.Reel() },
+                onAudioLink = { screen = Screen.AudioLink() },
                 onCarousel = { uri -> screen = Screen.Carousel(uri) },
             )
             is Screen.Editor -> EditorScreen(s.uri, s.template) { screen = Screen.Home }
@@ -138,10 +166,16 @@ fun App() {
                 BatchScreen(s.uris, s.template) { screen = Screen.Home }
             }
             is Screen.VideoEditor -> VideoEditorScreen(
-                s.uris, s.template, projectId = s.projectId, prebuilt = s.prebuilt,
+                s.uris, s.template, projectId = s.projectId, prebuilt = s.prebuilt, musicUri = s.music,
                 onEditPhoto = { uri -> screen = Screen.Editor(uri, null) },
             ) { screen = Screen.Home }
-            Screen.Reel -> ReelScreen(onBack = { screen = Screen.Home }) { p, layers ->
+            is Screen.AudioLink -> AudioLinkScreen(
+                initialUrl = s.url,
+                onBack = { screen = Screen.Home },
+                onUseInVideo = { uris, m -> screen = Screen.VideoEditor(uris, null, music = m) },
+                onReel = { m -> screen = Screen.Reel(m) },
+            )
+            is Screen.Reel -> ReelScreen(initialMusic = s.music, onBack = { screen = Screen.Home }) { p, layers ->
                 screen = Screen.VideoEditor(emptyList(), null, prebuilt = p to layers)
             }
             is Screen.Carousel -> CarouselScreen(s.uri) { screen = Screen.Home }
@@ -221,6 +255,7 @@ fun HomeScreen(
     onProject: (String) -> Unit,
     onReel: () -> Unit,
     onCarousel: (Uri) -> Unit,
+    onAudioLink: () -> Unit,
 ) {
     val ctxP = LocalContext.current
     var projects by remember { mutableStateOf(Projects.list(ctxP)) }
@@ -305,6 +340,7 @@ fun HomeScreen(
                 pickCarousel.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
             Tile("Miniatura YouTube", Icons.Outlined.SmartDisplay, Modifier.weight(1f)) { thumbStyle = true }
+            Tile("Audio MP3 de enlace", Icons.Outlined.LibraryMusic, Modifier.weight(1f), onClick = onAudioLink)
         }
         if (projects.isNotEmpty()) {
             Spacer(Modifier.height(18.dp))
