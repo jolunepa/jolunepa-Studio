@@ -1,2 +1,2 @@
-Novedades de la versión 1.0.1:
-- Ahora puedes borrar las firmas, imágenes y stickers guardados que ya no quieras: en la pestaña Firma pulsa «Borrar» y toca los que sobran, o mantén el dedo sobre uno.
+Novedades de la versión 1.0.2:
+- Nuevo icono: la garza al atardecer.
