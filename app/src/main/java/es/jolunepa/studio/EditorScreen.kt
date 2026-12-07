@@ -375,13 +375,13 @@ private fun PreviewCanvas(st: EditorState, ru: RetouchUi, tab: Tab, onRetouchStr
     }
 }
 
-private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.layerGestures(
-    ctx: android.content.Context, st: EditorState, W: Float, H: Float,
+suspend fun androidx.compose.ui.input.pointer.PointerInputScope.layerGestures(
+    ctx: android.content.Context, st: LayerHost, W: Float, H: Float, isActive: (Layer) -> Boolean = { true },
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val hit = st.layers.reversed().firstOrNull {
-            it.visible && LayerRender.hit(ctx, it, down.position.x, down.position.y, W, H, 30f)
+            it.visible && isActive(it) && LayerRender.hit(ctx, it, down.position.x, down.position.y, W, H, 30f)
         }
         if (hit != null) st.selectedId = hit.id
         val target = hit?.id ?: st.selectedId
@@ -532,7 +532,7 @@ fun SaveDialog(st: EditorState, onDismiss: () -> Unit, onFinished: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Pill("Completa", quality == 0) { quality = 0 }
             Pill("2048 px", quality == 1) { quality = 1 }
-            Pill("1080 px", quality == 2) { quality = 2 }
+            Pill("Redes · 1080 ancho", quality == 2) { quality = 2 }
         }
         Spacer(Modifier.height(12.dp))
         SubTitle("Formato")
@@ -573,7 +573,7 @@ fun SaveDialog(st: EditorState, onDismiss: () -> Unit, onFinished: () -> Unit) {
                         runCatching {
                             Exporter.export(
                                 ctx, st.uri, st.crop, st.adjust, st.layers.toList(), st.ops.toList(),
-                                ExportOptions(qualityToMaxSide(quality), png, exif),
+                                ExportOptions(qualityToMaxSide(quality), png, exif, qualityToWidth(quality)),
                             )
                         }
                     }

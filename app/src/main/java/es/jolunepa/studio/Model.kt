@@ -40,7 +40,12 @@ data class Layer(
     val opacity: Float = 1f,
     val visible: Boolean = true,
     val flip: Boolean = false,
+    /** Solo en vídeo: desde qué milisegundo aparece y hasta cuál (-1 = hasta el final). */
+    val startMs: Long = 0,
+    val endMs: Long = -1,
 ) {
+    fun activeAt(ms: Long): Boolean = ms >= startMs && (endMs < 0 || ms <= endMs)
+
     fun label(): String = when {
         name.isNotBlank() -> name
         type == LayerType.TEXT -> text.ifBlank { "Texto" }
@@ -54,6 +59,7 @@ data class Layer(
         put("path", path); put("auto", auto); put("x", x.toDouble()); put("y", y.toDouble())
         put("size", size.toDouble()); put("rotation", rotation.toDouble()); put("opacity", opacity.toDouble())
         put("visible", visible); put("flip", flip)
+        put("startMs", startMs); put("endMs", endMs)
     }
 
     companion object {
@@ -77,6 +83,8 @@ data class Layer(
             opacity = o.optDouble("opacity", 1.0).toFloat(),
             visible = o.optBoolean("visible", true),
             flip = o.optBoolean("flip", false),
+            startMs = o.optLong("startMs", 0),
+            endMs = o.optLong("endMs", -1),
         )
     }
 }
@@ -87,6 +95,7 @@ enum class Aspect(val label: String, val ratio: Float) {
     SQUARE("1:1", 1f),
     PORTRAIT("4:5", 4f / 5f),
     REELS("9:16", 9f / 16f),
+    WIDE("16:9", 16f / 9f),
 }
 
 /** Ajustes de color, de -1 a 1. */

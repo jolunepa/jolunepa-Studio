@@ -50,7 +50,10 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -107,7 +110,7 @@ private fun SmallAction(text: String, icon: ImageVector, onClick: () -> Unit) {
 // ---------------- Capas ----------------
 
 @Composable
-fun LayersPanel(st: EditorState) {
+fun LayersPanel(st: LayerHost) {
     PanelColumn {
         if (st.layers.isEmpty()) {
             Hint("Todavía no hay capas. Añade tu firma, un texto o un emoji desde las pestañas de abajo.")
@@ -141,8 +144,37 @@ fun LayersPanel(st: EditorState) {
 }
 
 /** Controles comunes de la capa seleccionada. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LayerCommon(st: EditorState, s: Layer) {
+fun LayerCommon(st: LayerHost, s: Layer) {
+    val dur = st.durationMs
+    if (dur != null && dur > 0) {
+        val start = s.startMs.toFloat().coerceIn(0f, dur.toFloat())
+        val end = (if (s.endMs < 0) dur else s.endMs).toFloat().coerceIn(start, dur.toFloat())
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Aparece", color = C.Soft, fontSize = 13.sp, modifier = Modifier.width(86.dp))
+            RangeSlider(
+                value = start..end,
+                onValueChange = { r ->
+                    st.beginEdit()
+                    st.updateSelected {
+                        it.copy(
+                            startMs = r.start.toLong(),
+                            endMs = if (r.endInclusive >= dur - 100) -1 else r.endInclusive.toLong(),
+                        )
+                    }
+                },
+                onValueChangeFinished = { st.endEdit() },
+                valueRange = 0f..dur.toFloat(),
+                modifier = Modifier.weight(1f).height(32.dp),
+                colors = SliderDefaults.colors(thumbColor = C.Amber, activeTrackColor = C.Amber, inactiveTrackColor = C.Card2),
+            )
+        }
+        Text(
+            "De ${fmtMs(start.toLong())} a ${if (s.endMs < 0) "el final" else fmtMs(end.toLong())}",
+            color = C.Sub, fontSize = 12.sp, modifier = Modifier.padding(start = 86.dp, bottom = 4.dp),
+        )
+    }
     LabeledSlider("Opacidad", s.opacity, 0f..1f, { v -> st.beginEdit(); st.updateSelected { it.copy(opacity = v) } }, { st.endEdit() })
     if (s.type == LayerType.IMAGE) {
         LabeledSlider("Tamaño", s.size, 0.02f..1.2f, { v -> st.beginEdit(); st.updateSelected { it.copy(size = v) } }, { st.endEdit() })
@@ -188,7 +220,7 @@ private fun Thumb(file: File, modifier: Modifier, deleting: Boolean = false, onL
 }
 
 @Composable
-fun FirmaPanel(st: EditorState) {
+fun FirmaPanel(st: LayerHost) {
     val ctx = LocalContext.current
     var firmas by remember { mutableStateOf(Store.firmas(ctx)) }
     var stickers by remember { mutableStateOf(Store.stickers(ctx)) }
@@ -258,7 +290,7 @@ fun FirmaPanel(st: EditorState) {
 // ---------------- Texto ----------------
 
 @Composable
-fun TextPanel(st: EditorState) {
+fun TextPanel(st: LayerHost) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var newText by remember { mutableStateOf(false) }
@@ -286,7 +318,8 @@ fun TextPanel(st: EditorState) {
             SmallAction("Añadir texto", Icons.Outlined.TextFields) { newText = true }
             SmallAction("Datos de la toma", Icons.Outlined.Camera) {
                 scope.launch {
-                    val t = withContext(Dispatchers.IO) { Exporter.exifSummary(ctx, st.uri) }
+                    val u = st.exifUri
+                    val t = if (u == null) "" else withContext(Dispatchers.IO) { Exporter.exifSummary(ctx, u) }
                     if (t.isBlank()) Toast.makeText(ctx, "Esta foto no tiene datos de la cámara", Toast.LENGTH_SHORT).show()
                     else st.addLayer(Layer(type = LayerType.TEXT, name = "Datos de la toma", text = t, size = 0.022f, x = 0.82f, y = 0.92f, shadow = 0.6f))
                 }
@@ -385,7 +418,7 @@ private fun EmojiCell(hex: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun EmojiPanel(st: EditorState) {
+fun EmojiPanel(st: LayerHost) {
     val ctx = LocalContext.current
     var query by remember { mutableStateOf("") }
     var group by remember { mutableStateOf(if (Store.recentEmojis(ctx).isNotEmpty()) "recientes" else "aves") }
@@ -456,9 +489,23 @@ fun AdjustPanel(st: EditorState) {
 @Composable
 fun CropPanel(st: EditorState) {
     PanelColumn {
+        SubTitle("Para redes")
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                "Instagram publicación" to Aspect.PORTRAIT,
+                "Instagram cuadrado" to Aspect.SQUARE,
+                "Historias · Reels · TikTok" to Aspect.REELS,
+                "YouTube · horizontal" to Aspect.WIDE,
+                "Facebook" to Aspect.PORTRAIT,
+            ).forEach { (label, a) ->
+                Pill(label, false) { st.pushHistory(); st.crop = st.crop.copy(aspect = a) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         SubTitle("Formato")
         Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Aspect.entries.forEach { a ->
                 Pill(a.label, st.crop.aspect == a) { st.pushHistory(); st.crop = st.crop.copy(aspect = a) }
             }
@@ -467,7 +514,7 @@ fun CropPanel(st: EditorState) {
         LabeledSlider("Zoom", st.crop.zoom, 1f..5f, { v -> st.beginEdit(); st.crop = st.crop.copy(zoom = v) }, { st.endEdit() }) { "×" + String.format("%.1f", it) }
         LabeledSlider("Enderezar", st.crop.angle, -15f..15f, { v -> st.beginEdit(); st.crop = st.crop.copy(angle = v) }, { st.endEdit() }) { String.format("%.1f°", it) }
         Spacer(Modifier.height(6.dp))
-        Hint("Arrastra la foto para encuadrar y pellizca para acercar.")
+        Hint("Arrastra la foto para encuadrar y pellizca para acercar. Para redes, guarda con calidad «Redes · 1080 ancho».")
         Spacer(Modifier.height(8.dp))
         SmallAction("Restablecer", Icons.Outlined.AutoFixHigh) { st.pushHistory(); st.crop = CropState(aspect = st.crop.aspect) }
     }
@@ -578,4 +625,12 @@ fun RetouchPanel(st: EditorState, ru: RetouchUi, setBusy: (String?, Float?) -> U
             onDismiss = { askDownload = false },
         ) { askDownload = false; download() }
     }
+}
+
+/** Tiempo en formato 0:07,5. */
+fun fmtMs(ms: Long): String {
+    val tenths = (ms / 100) % 10
+    val sec = (ms / 1000) % 60
+    val min = ms / 60000
+    return "$min:${sec.toString().padStart(2, '0')},$tenths"
 }

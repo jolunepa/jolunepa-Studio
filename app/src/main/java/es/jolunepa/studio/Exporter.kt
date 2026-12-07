@@ -17,6 +17,8 @@ data class ExportOptions(
     val maxSide: Int = 0,
     val png: Boolean = false,
     val keepExif: Boolean = true,
+    /** Si es mayor que 0, la foto se reduce a este ancho (para redes sociales). */
+    val targetWidth: Int = 0,
 )
 
 object Exporter {
@@ -81,6 +83,11 @@ object Exporter {
         if (opts.maxSide > 0 && max(ow, oh) > opts.maxSide) {
             val s = opts.maxSide.toFloat() / max(ow, oh)
             ow = (ow * s).roundToInt().coerceAtLeast(1)
+            oh = (oh * s).roundToInt().coerceAtLeast(1)
+        }
+        if (opts.targetWidth in 1 until ow) {
+            val s = opts.targetWidth.toFloat() / ow
+            ow = opts.targetWidth
             oh = (oh * s).roundToInt().coerceAtLeast(1)
         }
         val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)

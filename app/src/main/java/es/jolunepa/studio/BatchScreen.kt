@@ -28,7 +28,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-fun qualityToMaxSide(q: Int) = when (q) { 1 -> 2048; 2 -> 1080; else -> 0 }
+fun qualityToMaxSide(q: Int) = when (q) { 1 -> 2048; else -> 0 }
+fun qualityToWidth(q: Int) = if (q == 2) 1080 else 0
 
 /** Firma muchas fotos a la vez con una plantilla. */
 @Composable
@@ -42,7 +43,7 @@ fun BatchScreen(uris: List<Uri>, template: Template, onDone: () -> Unit) {
     BackHandler(enabled = finished) { onDone() }
 
     LaunchedEffect(Unit) {
-        val opts = ExportOptions(qualityToMaxSide(Store.lastQuality(ctx)), png = false, keepExif = Store.keepExif(ctx))
+        val opts = ExportOptions(qualityToMaxSide(Store.lastQuality(ctx)), png = false, keepExif = Store.keepExif(ctx), targetWidth = qualityToWidth(Store.lastQuality(ctx)))
         for (u in uris) {
             val r = withContext(Dispatchers.IO) {
                 runCatching {

@@ -78,6 +78,8 @@ sealed class Screen {
     data class Editor(val uri: Uri, val template: Template?) : Screen()
     data object Firmas : Screen()
     data class Batch(val uris: List<Uri>, val template: Template) : Screen()
+    data class VideoEditor(val uris: List<Uri>, val template: Template?) : Screen()
+    data class VideoBatch(val uris: List<Uri>, val template: Template) : Screen()
     data object About : Screen()
 }
 
@@ -108,6 +110,8 @@ fun App() {
             Screen.Home -> HomeScreen(
                 onOpen = { uri, t -> screen = Screen.Editor(uri, t) },
                 onBatch = { uris, t -> screen = Screen.Batch(uris, t) },
+                onVideo = { uris, t -> screen = Screen.VideoEditor(uris, t) },
+                onVideoBatch = { uris, t -> screen = Screen.VideoBatch(uris, t) },
                 onFirmas = { screen = Screen.Firmas },
                 onAbout = { screen = Screen.About },
             )
@@ -119,6 +123,8 @@ fun App() {
             is Screen.Batch -> {
                 BatchScreen(s.uris, s.template) { screen = Screen.Home }
             }
+            is Screen.VideoEditor -> VideoEditorScreen(s.uris, s.template) { screen = Screen.Home }
+            is Screen.VideoBatch -> VideoBatchScreen(s.uris, s.template) { screen = Screen.Home }
             Screen.About -> {
                 BackHandler { screen = Screen.Home }
                 AboutScreen(
@@ -189,9 +195,26 @@ fun HomeScreen(
     onBatch: (List<Uri>, Template) -> Unit,
     onFirmas: () -> Unit,
     onAbout: () -> Unit,
+    onVideo: (List<Uri>, Template?) -> Unit,
+    onVideoBatch: (List<Uri>, Template) -> Unit,
 ) {
     val ctx = LocalContext.current
     var templates by remember { mutableStateOf(Store.templates(ctx)) }
+    var videoUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var videoBatchUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var templateChoice by remember { mutableStateOf<Template?>(null) }
+    var pendingVideoTemplate by remember { mutableStateOf<Template?>(null) }
+    val pickVideos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
+        val t = pendingVideoTemplate
+        pendingVideoTemplate = null
+        when {
+            uris.isEmpty() -> {}
+            t != null && uris.size > 1 -> onVideoBatch(uris, t)
+            t != null -> onVideo(uris, t)
+            uris.size == 1 -> onVideo(uris, null)
+            else -> videoUris = uris
+        }
+    }
     var pendingTemplate by remember { mutableStateOf<Template?>(null) }
     var batchUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var renaming by remember { mutableStateOf<Template?>(null) }
@@ -233,7 +256,8 @@ fun HomeScreen(
                 pickMany.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
             Tile("Vídeo", Icons.Outlined.Movie, Modifier.weight(1f)) {
-                Toast.makeText(ctx, "Los vídeos llegarán en una próxima versión", Toast.LENGTH_SHORT).show()
+                pendingVideoTemplate = null
+                pickVideos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }
         }
         Spacer(Modifier.height(18.dp))
@@ -253,7 +277,7 @@ fun HomeScreen(
         templates.forEach { t ->
             HomeCard(
                 Icons.Outlined.Edit, t.name, "${t.layers.size} capa${if (t.layers.size == 1) "" else "s"} · ${t.aspect.label}",
-                onClick = { pendingTemplate = t; pickImage() },
+                onClick = { templateChoice = t },
                 trailing = {
                     Row {
                         Icon(Icons.Outlined.Edit, "Renombrar", tint = C.Soft, modifier = Modifier.size(36.dp).clip(CircleShape).clickable { renaming = t }.padding(8.dp))
@@ -268,6 +292,41 @@ fun HomeScreen(
         Spacer(Modifier.height(24.dp))
     }
 
+    templateChoice?.let { t ->
+        ChooseDialog(
+            title = "¿Dónde pongo «${t.name}»?",
+            options = listOf("En una foto", "En vídeos (uno o varios)"),
+            onDismiss = { templateChoice = null },
+        ) { i ->
+            templateChoice = null
+            if (i == 0) { pendingTemplate = t; pickImage() } else {
+                pendingVideoTemplate = t
+                pickVideos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+            }
+        }
+    }
+    if (videoUris.isNotEmpty()) {
+        ChooseDialog(
+            title = "Has elegido ${videoUris.size} archivos",
+            options = listOf("Unirlos en un solo vídeo") + if (templates.isNotEmpty()) listOf("Firmar cada uno por separado con una plantilla") else emptyList(),
+            onDismiss = { videoUris = emptyList() },
+        ) { i ->
+            val u = videoUris
+            videoUris = emptyList()
+            if (i == 0) onVideo(u, null) else videoBatchUris = u
+        }
+    }
+    if (videoBatchUris.isNotEmpty()) {
+        ChooseDialog(
+            title = "¿Qué plantilla pongo en los ${videoBatchUris.size} vídeos?",
+            options = templates.map { it.name },
+            onDismiss = { videoBatchUris = emptyList() },
+        ) { i ->
+            val u = videoBatchUris
+            videoBatchUris = emptyList()
+            onVideoBatch(u, templates[i])
+        }
+    }
     if (batchUris.isNotEmpty()) {
         ChooseDialog(
             title = "¿Qué plantilla pongo en las ${batchUris.size} fotos?",
