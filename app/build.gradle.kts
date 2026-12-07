@@ -18,7 +18,7 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += listOf("arm64-v8a")
         }
     }
 
@@ -46,6 +46,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
     androidResources {
         noCompress += listOf("webp")
     }
