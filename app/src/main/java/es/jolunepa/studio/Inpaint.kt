@@ -131,11 +131,10 @@ object Inpaint {
         imgBuf.put(r); imgBuf.put(g); imgBuf.put(b); imgBuf.rewind()
 
         val maskBuf = FloatBuffer.allocate(n)
-        val alpha = ByteArray(n)
-        val mb = java.nio.ByteBuffer.wrap(alpha)
-        mask.copyPixelsToBuffer(mb)
+        val mpx = IntArray(n)
+        mask.getPixels(mpx, 0, SIZE, 0, 0, SIZE, SIZE)
         mask.recycle()
-        for (i in 0 until n) maskBuf.put(if ((alpha[i].toInt() and 0xFF) > 8) 1f else 0f)
+        for (i in 0 until n) maskBuf.put(if ((mpx[i] ushr 24) > 8) 1f else 0f)
         maskBuf.rewind()
 
         val env = OrtEnvironment.getEnvironment()

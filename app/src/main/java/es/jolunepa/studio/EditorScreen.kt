@@ -178,7 +178,7 @@ fun EditorScreen(uri: Uri, template: Template?, onClose: () -> Unit) {
                 Text("Abriendo foto…", color = C.Sub)
             } else {
                 PreviewCanvas(st, ru, tab, onRetouchStroke = { stroke ->
-                    scope.launch { handleStroke(ctx, st, ru, stroke) { busy = it } }
+                    scope.launch { handleStroke(ctx, st, ru, stroke) }
                 })
             }
         }

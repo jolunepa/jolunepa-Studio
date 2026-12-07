@@ -123,7 +123,7 @@ fun FirmasScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var firmas by remember { mutableStateOf(Store.firmas(ctx)) }
     var deleting by remember { mutableStateOf<File?>(null) }
-    val import = rememberPngImporter({ Store.firmasDir(ctx) }, "firma") {
+    val importFirma = rememberPngImporter({ Store.firmasDir(ctx) }, "firma") {
         firmas = Store.firmas(ctx)
         Toast.makeText(ctx, "Firma guardada", Toast.LENGTH_SHORT).show()
     }
@@ -170,7 +170,7 @@ fun FirmasScreen(onBack: () -> Unit) {
             )
         }
         Spacer(Modifier.height(16.dp))
-        AmberButton("Importar firma", Icons.Outlined.AddPhotoAlternate, Modifier.fillMaxWidth()) { import() }
+        AmberButton("Importar firma", Icons.Outlined.AddPhotoAlternate, Modifier.fillMaxWidth()) { importFirma() }
     }
 
     deleting?.let { f ->
