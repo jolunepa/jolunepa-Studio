@@ -3,6 +3,9 @@ package es.jolunepa.studio
 import android.net.Uri
 
 /** Un trozo del vídeo: un vídeo recortado o una foto con una duración. */
+/** Punto de encuadre: zoom y desplazamiento (en unidades de pantalla, -1..1) en un momento del clip. */
+data class Framing(val atUs: Long, val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f)
+
 data class Clip(
     val id: Long = newId(),
     val uri: Uri,
@@ -27,7 +30,23 @@ data class Clip(
     /** Punto que queda en el centro al recortar (por ejemplo, donde está el ave), 0..1. */
     val focusX: Float = 0.5f,
     val focusY: Float = 0.5f,
+    /** Encuadre animado: puntos con zoom y desplazamiento a lo largo del clip. */
+    val frames: List<Framing> = emptyList(),
 ) {
+    /** Encuadre en un momento del clip (tiempo desde el inicio del clip en el vídeo final). */
+    fun framingAt(localUs: Long): Framing? {
+        if (frames.isEmpty()) return null
+        val f = frames.sortedBy { it.atUs }
+        if (localUs <= f.first().atUs) return f.first()
+        if (localUs >= f.last().atUs) return f.last()
+        val i = f.indexOfLast { it.atUs <= localUs }
+        val a = f[i]
+        val b = f[i + 1]
+        val t = ((localUs - a.atUs).toFloat() / (b.atUs - a.atUs).coerceAtLeast(1)).coerceIn(0f, 1f)
+        val e = t * t * (3f - 2f * t) // suave al empezar y al terminar
+        return Framing(localUs, a.scale + (b.scale - a.scale) * e, a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e)
+    }
+
     /** Lo que dura en el vídeo final. */
     val outDurationUs: Long
         get() = if (isImage) srcDurationUs else ((trimEndUs - trimStartUs) / speed).toLong().coerceAtLeast(1)

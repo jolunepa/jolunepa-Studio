@@ -43,6 +43,9 @@ object Projects {
         put("speed", c.speed.toDouble()); put("vol", c.volume.toDouble()); put("muted", c.muted)
         put("rot", c.rotation); put("flip", c.flip); put("trans", c.transitionAfter)
         put("motion", c.motion); put("fx", c.effect); put("fx2", c.focusX.toDouble()); put("fy", c.focusY.toDouble())
+        if (c.frames.isNotEmpty()) put("frames", JSONArray().apply {
+            c.frames.forEach { f -> put(JSONObject().apply { put("t", f.atUs); put("s", f.scale.toDouble()); put("x", f.x.toDouble()); put("y", f.y.toDouble()) }) }
+        })
     }
 
     private fun clipFrom(o: JSONObject): Clip {
@@ -55,6 +58,12 @@ object Projects {
             muted = o.optBoolean("muted"), rotation = o.optInt("rot"), flip = o.optBoolean("flip"),
             transitionAfter = o.optBoolean("trans"), motion = o.optInt("motion"), effect = o.optInt("fx"),
             focusX = o.optDouble("fx2", 0.5).toFloat(), focusY = o.optDouble("fy", 0.5).toFloat(),
+            frames = o.optJSONArray("frames")?.let { a ->
+                (0 until a.length()).map { i ->
+                    val f = a.getJSONObject(i)
+                    Framing(f.getLong("t"), f.optDouble("s", 1.0).toFloat(), f.optDouble("x", 0.0).toFloat(), f.optDouble("y", 0.0).toFloat())
+                }
+            } ?: emptyList(),
         )
     }
 

@@ -1,5 +1,5 @@
-Novedades de la versión 1.7.0:
-- Reel automático: ahora eliges cuánto dura (15, 30, 45, 60 o 90 segundos, u otra duración de 5 s a 3 min). La app reparte el tiempo entre las fotos y, si hay música, lo ajusta al ritmo.
-- Te avisa si con esa duración las fotos pasan demasiado rápido o demasiado lento.
-- Vista previa de vídeo más resistente: si el móvil no puede reproducir el montaje completo, prueba una vista previa simplificada y, si tampoco, enseña los fotogramas uno a uno. El vídeo guardado sale siempre completo.
-- Si tocas el aviso de la vista previa, aparece el motivo técnico.
+Novedades de la versión 1.8.0:
+- Encuadre animado en el editor de vídeo: selecciona un clip y toca «Encuadre». Con el vídeo parado, mueve la imagen con un dedo y haz zoom con dos dedos en la misma vista previa.
+- Encuadra en un momento, ve a otro y vuelve a encuadrar: la app hace un movimiento suave de un punto a otro (por ejemplo, del paisaje al ave).
+- Con un solo punto el encuadre queda fijo en todo el clip.
+- Los puntos se ven como rombos ámbar en la línea de tiempo y se pueden quitar desde el panel.

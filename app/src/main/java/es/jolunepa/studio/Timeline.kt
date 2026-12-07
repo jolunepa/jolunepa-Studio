@@ -429,6 +429,18 @@ fun Timeline(
                     c.drawRoundRect(RectF(x0 + 1, top, x1 - 1, top + videoH), 6 * density, 6 * density, bp)
                 }
                 if (clip.id == st.selectedClipId) drawSelection(c, x0, x1, top, top + videoH, density)
+                // Puntos del encuadre animado (rombos ámbar)
+                if (clip.frames.isNotEmpty()) {
+                    val dp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFEF9F27.toInt() }
+                    val op = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF412402.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.2f * density }
+                    val rr = 4.5f * density
+                    val cy = top + 7 * density
+                    clip.frames.forEach { f ->
+                        val fx = x0 + (f.atUs / 1000f) * zoom.pxPerMs
+                        val d = android.graphics.Path().apply { moveTo(fx, cy - rr); lineTo(fx + rr, cy); lineTo(fx, cy + rr); lineTo(fx - rr, cy); close() }
+                        c.drawPath(d, dp); c.drawPath(d, op)
+                    }
+                }
                 start += wMs
                 // Botón de transición
                 if (i < st.project.clips.size - 1) {

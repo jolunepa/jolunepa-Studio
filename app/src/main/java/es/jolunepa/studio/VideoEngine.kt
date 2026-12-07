@@ -196,6 +196,20 @@ class ClipWindows(p: VideoProject) {
     }
 }
 
+/** Zoom y desplazamiento horizontal del autozoom en un momento del clip. */
+fun motionAt(c: Clip, local: Long, len: Long): Pair<Float, Float> {
+    val p = (local.toFloat() / len.coerceAtLeast(1)).coerceIn(0f, 1f)
+    var scale = 1f
+    var tx = 0f
+    when (c.motion) {
+        1 -> scale = 1f + 0.18f * p
+        2 -> scale = 1.18f - 0.18f * p
+        3 -> { scale = 1.15f; tx = 0.13f - 0.26f * p }
+        4 -> { scale = 1.15f; tx = -0.13f + 0.26f * p }
+    }
+    return scale to tx
+}
+
 /** Autozoom y efectos de movimiento de cada clip (zoom de golpe, pulso, espejo). */
 class ClipMotion(private val w: ClipWindows) : androidx.media3.effect.MatrixTransformation {
     override fun getMatrix(presentationTimeUs: Long): android.graphics.Matrix {
@@ -221,6 +235,10 @@ class ClipMotion(private val w: ClipWindows) : androidx.media3.effect.MatrixTran
         m.postScale(scale, scale)
         m.postTranslate(tx, 0f)
         if (c.effect == 5) m.postScale(-1f, 1f)
+        c.framingAt(local)?.let { f ->
+            m.postScale(f.scale, f.scale)
+            m.postTranslate(f.x, f.y)
+        }
         return m
     }
 }
@@ -308,14 +326,14 @@ object VideoEngine {
     }.getOrNull()
 
     /** Miniatura de un clip en un momento dado. */
-    fun frame(ctx: Context, clip: Clip, atUs: Long, maxSide: Int): Bitmap? = runCatching {
+    fun frame(ctx: Context, clip: Clip, atUs: Long, maxSide: Int, exact: Boolean = false): Bitmap? = runCatching {
         if (clip.isImage) return@runCatching Imaging.decode(ctx, clip.uri, maxSide)
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(ctx, clip.uri)
             val w = if (clip.width >= clip.height) maxSide else maxSide * clip.width / max(1, clip.height)
             val h = if (clip.height >= clip.width) maxSide else maxSide * clip.height / max(1, clip.width)
-            r.getScaledFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, max(2, w), max(2, h))
+            r.getScaledFrameAtTime(atUs, if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC, max(2, w), max(2, h))
         } finally {
             r.release()
         }
@@ -512,7 +530,7 @@ object VideoEngine {
             return Composition.Builder(sequences).setEffects(Effects(compAudio, compVideo)).build()
         }
         val windows = ClipWindows(p)
-        if (p.clips.any { it.motion != 0 || it.effect in listOf(5, 6, 7) }) compVideo.add(ClipMotion(windows))
+        if (p.clips.any { it.motion != 0 || it.effect in listOf(5, 6, 7) || it.frames.isNotEmpty() }) compVideo.add(ClipMotion(windows))
         if (p.clips.any { it.effect in listOf(3, 4, 8) }) compVideo.add(ClipColor(windows))
         compVideo.addAll(filterEffects(p))
         val boundaries = p.clips.indices.filter { it < p.clips.size - 1 && p.clips[it].transitionAfter }.map { p.clipStartUs(it + 1) }

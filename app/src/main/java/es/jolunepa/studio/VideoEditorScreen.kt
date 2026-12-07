@@ -104,6 +104,13 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -134,7 +141,11 @@ enum class VPanel(val title: String) {
     MOTION("Autozoom"),
     FX("Efectos"),
     VOICE("Volumen de la voz"),
+    FRAMING("Encuadre animado"),
 }
+
+/** Lo necesario para encuadrar con los dedos en la vista previa. */
+class FramingUi(val index: Int, val clip: Clip, val localUs: Long, val bitmap: android.graphics.Bitmap?)
 
 private data class VTool(val label: String, val icon: ImageVector, val accent: Boolean = false, val onClick: () -> Unit)
 
@@ -163,6 +174,7 @@ fun VideoEditorScreen(
     var previewMsg by remember { mutableStateOf<String?>(null) }
     var stillFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var stillPlaying by remember { mutableStateOf(false) }
+    var framingBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var askExit by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
     var showSafe by remember { mutableStateOf(true) }
@@ -254,6 +266,23 @@ fun VideoEditorScreen(
             previewMsg = "${e.javaClass.simpleName}: ${e.message ?: ""}".take(220)
             previewLevel = level + 1
         }
+    }
+
+    // Encuadre animado: imagen exacta del punto en el que estás, para moverla con los dedos.
+    val framingKey = if (panel == VPanel.FRAMING && !isPlaying) {
+        val posUs = st.positionMs * 1000
+        val idx = st.project.clips.indices.lastOrNull { st.project.clipStartUs(it) <= posUs } ?: -1
+        if (idx >= 0) "${st.project.clips[idx].id}|${st.project.clips[idx].trimStartUs}|${st.project.clips[idx].rotation}|${st.positionMs / 100}" else null
+    } else null
+    LaunchedEffect(framingKey) {
+        if (framingKey == null) return@LaunchedEffect
+        delay(60)
+        val proj = st.project
+        val posUs = st.positionMs * 1000
+        val idx = proj.clips.indices.lastOrNull { proj.clipStartUs(it) <= posUs } ?: return@LaunchedEffect
+        val c = proj.clips[idx]
+        val at = c.trimStartUs + ((posUs - proj.clipStartUs(idx)) * (if (c.isImage) 0f else c.speed)).toLong()
+        withContext(Dispatchers.IO) { VideoEngine.frame(ctx, c, at.coerceIn(c.trimStartUs, c.trimEndUs), 1080, exact = true) }?.let { framingBitmap = it }
     }
 
     // Modo de fotogramas sueltos: se muestra la imagen del punto en el que estás.
@@ -582,6 +611,32 @@ fun VideoEditorScreen(
         player?.seekTo(ms)
     }
 
+    /** Cambia el encuadre del clip en el punto donde está la línea (crea o mueve un punto). */
+    fun applyFraming(idx: Int, f: (Framing) -> Framing) {
+        val proj = st.project
+        val c = proj.clips.getOrNull(idx) ?: return
+        val local = (st.positionMs * 1000 - proj.clipStartUs(idx)).coerceIn(0, c.outDurationUs)
+        val cur = (c.framingAt(local) ?: Framing(local)).copy(atUs = local)
+        val nf = f(cur)
+        val frames = (c.frames.filter { kotlin.math.abs(it.atUs - local) > 120_000 } + nf).sortedBy { it.atUs }
+        st.beginEdit()
+        st.project = proj.copy(clips = proj.clips.mapIndexed { i, x -> if (i == idx) x.copy(frames = frames) else x })
+    }
+
+    fun onFramingGesture(idx: Int, cx: Float, cy: Float, px: Float, py: Float, zoom: Float) {
+        val fill = st.project.fill
+        applyFraming(idx) { cur ->
+            val s1 = (cur.scale * zoom).coerceIn(1f, 8f)
+            val z = s1 / cur.scale
+            val lim = if (fill) s1 - 1f else s1
+            cur.copy(
+                scale = s1,
+                x = (z * cur.x + cx * (1 - z) + px).coerceIn(-lim, lim),
+                y = (z * cur.y + cy * (1 - z) + py).coerceIn(-lim, lim),
+            )
+        }
+    }
+
     fun togglePlay() {
         if (previewLevel >= 2 && player == null) { stillPlaying = !stillPlaying; return }
         val p = player ?: return
@@ -635,7 +690,17 @@ fun VideoEditorScreen(
                     addClips.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                 }
             } else {
-                VideoPreview(st, surfaceView, showSafe, if (previewLevel >= 2) stillFrame else null)
+                val framingUi = if (panel == VPanel.FRAMING && !isPlaying) {
+                    val posUs = st.positionMs * 1000
+                    val idx = st.project.clips.indices.lastOrNull { st.project.clipStartUs(it) <= posUs }
+                    idx?.let { FramingUi(it, st.project.clips[it], (posUs - st.project.clipStartUs(it)).coerceIn(0, st.project.clips[it].outDurationUs), framingBitmap) }
+                } else null
+                VideoPreview(
+                    st, surfaceView, showSafe, if (previewLevel >= 2) stillFrame else null,
+                    framing = framingUi,
+                    onFraming = { idx, cx, cy, px, py, z -> onFramingGesture(idx, cx, cy, px, py, z) },
+                    onFramingEnd = { st.endEdit() },
+                )
                 if (countdown > 0) {
                     Box(Modifier.size(120.dp).clip(RoundedCornerShape(60.dp)).background(Color(0xAA000000)), contentAlignment = Alignment.Center) {
                         Text("$countdown", color = C.Amber, fontSize = 60.sp, fontWeight = FontWeight.Medium)
@@ -721,6 +786,7 @@ fun VideoEditorScreen(
                         VPanel.FILTER -> FilterPanel(st) { autoEnhanceVideo() }
                         VPanel.FORMAT -> FormatPanel(st, showSafe) { showSafe = it }
                         VPanel.LAYERS -> LayersPanel(st)
+                        VPanel.FRAMING -> FramingPanel(st) { ms -> seek(ms) }
                     }
                 }
             }
@@ -766,6 +832,14 @@ fun VideoEditorScreen(
                     if (!clip.isImage) VTool("Velocidad", Icons.Outlined.Speed) { panel = VPanel.SPEED } else null,
                     if (!clip.isImage) VTool("Volumen", Icons.AutoMirrored.Outlined.VolumeUp) { panel = VPanel.VOLUME } else null,
                     if (clip.isImage) VTool("Duración", Icons.Outlined.Timer) { panel = VPanel.DURATION } else null,
+                    VTool("Encuadre", Icons.Outlined.OpenWith) {
+                        player?.pause(); stillPlaying = false
+                        val idx = st.project.clips.indexOfFirst { it.id == clip.id }
+                        val start = st.project.clipStartUs(idx) / 1000
+                        val end = start + clip.outDurationUs / 1000
+                        if (st.positionMs < start || st.positionMs >= end) seek(start)
+                        panel = VPanel.FRAMING
+                    },
                     VTool("Autozoom", Icons.Outlined.ZoomIn) { panel = VPanel.MOTION },
                     VTool("Encuadrar ave", Icons.Outlined.CenterFocusStrong) { focusBird(clip) },
                     VTool("Sacar foto", Icons.Outlined.PhotoCamera) { capturePhoto() },
@@ -911,7 +985,15 @@ private fun TopChip(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun VideoPreview(st: VideoState, surfaceView: SurfaceView, showSafe: Boolean, still: android.graphics.Bitmap? = null) {
+private fun VideoPreview(
+    st: VideoState,
+    surfaceView: SurfaceView,
+    showSafe: Boolean,
+    still: android.graphics.Bitmap? = null,
+    framing: FramingUi? = null,
+    onFraming: (Int, Float, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _ -> },
+    onFramingEnd: () -> Unit = {},
+) {
     val ctx = LocalContext.current
     val (ow, oh) = st.project.outputSize(1080)
     val ratio = ow.toFloat() / oh
@@ -927,15 +1009,43 @@ private fun VideoPreview(st: VideoState, surfaceView: SurfaceView, showSafe: Boo
             } else {
                 AndroidView(factory = { surfaceView }, modifier = Modifier.fillMaxSize())
             }
-            Canvas(
-                Modifier.fillMaxSize().pointerInput(wDp, hDp) {
+            val framingIdx = framing?.index ?: -1
+            val gestures = if (framing != null) {
+                Modifier.pointerInput("encuadre", framingIdx, wDp, hDp) {
+                    val W = size.width.toFloat()
+                    val H = size.height.toFloat()
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val ev = awaitPointerEvent()
+                            val zoom = ev.calculateZoom()
+                            val pan = ev.calculatePan()
+                            if (zoom != 1f || pan != Offset.Zero) {
+                                val c = ev.calculateCentroid(useCurrent = false)
+                                val cx = if (c == Offset.Unspecified) 0f else 2f * c.x / W - 1f
+                                val cy = if (c == Offset.Unspecified) 0f else 1f - 2f * c.y / H
+                                onFraming(framingIdx, cx, cy, 2f * pan.x / W, -2f * pan.y / H, zoom)
+                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        } while (ev.changes.any { it.pressed })
+                        onFramingEnd()
+                    }
+                }
+            } else {
+                Modifier.pointerInput(wDp, hDp) {
                     val W = size.width.toFloat()
                     val H = size.height.toFloat()
                     layerGestures(ctx, st, W, H, isActive = { it.activeAt(st.positionMs) }, onDragging = { st.draggingLayer = it })
-                },
-            ) {
+                }
+            }
+            Canvas(Modifier.fillMaxSize().then(gestures)) {
                 val W = size.width
                 val H = size.height
+                if (framing != null) {
+                    val bmp = framing.bitmap
+                    drawRect(Color.Black)
+                    if (bmp != null) drawIntoCanvas { cv -> drawFramed(cv.nativeCanvas, bmp, framing.clip, framing.localUs, st.project.fill, W, H) }
+                }
                 val pos = st.positionMs
                 val active = st.layers.filter { it.activeAt(pos) }
                 val lum = st.lumMap
@@ -968,6 +1078,103 @@ private fun VideoPreview(st: VideoState, surfaceView: SurfaceView, showSafe: Boo
                 }
             }
         }
+    }
+}
+
+/** Dibuja el fotograma con el recorte, el autozoom y el encuadre animado, igual que saldrá en el vídeo. */
+private fun drawFramed(nc: android.graphics.Canvas, bmp: android.graphics.Bitmap, c: Clip, local: Long, fill: Boolean, W: Float, H: Float) {
+    val bw = bmp.width.toFloat()
+    val bh = bmp.height.toFloat()
+    val src: android.graphics.RectF
+    val dst: android.graphics.RectF
+    if (fill) {
+        if (bw / bh > W / H) {
+            val cw = bh * W / H
+            val cx = (c.focusX * bw).coerceIn(cw / 2, bw - cw / 2)
+            src = android.graphics.RectF(cx - cw / 2, 0f, cx + cw / 2, bh)
+        } else {
+            val ch = bw * H / W
+            val cy = (c.focusY * bh).coerceIn(ch / 2, bh - ch / 2)
+            src = android.graphics.RectF(0f, cy - ch / 2, bw, cy + ch / 2)
+        }
+        dst = android.graphics.RectF(0f, 0f, W, H)
+    } else {
+        src = android.graphics.RectF(0f, 0f, bw, bh)
+        val s = minOf(W / bw, H / bh)
+        dst = android.graphics.RectF((W - bw * s) / 2, (H - bh * s) / 2, (W + bw * s) / 2, (H + bh * s) / 2)
+    }
+    val m = android.graphics.Matrix()
+    m.setRectToRect(src, dst, android.graphics.Matrix.ScaleToFit.FILL)
+    if (c.flip) m.postScale(-1f, 1f, W / 2, H / 2)
+    val (ms, mtx) = motionAt(c, local, c.outDurationUs)
+    m.postScale(ms, ms, W / 2, H / 2)
+    m.postTranslate(mtx * W / 2, 0f)
+    if (c.effect == 5) m.postScale(-1f, 1f, W / 2, H / 2)
+    c.framingAt(local)?.let { f ->
+        m.postScale(f.scale, f.scale, W / 2, H / 2)
+        m.postTranslate(f.x * W / 2, -f.y * H / 2)
+    }
+    nc.save()
+    nc.clipRect(0f, 0f, W, H)
+    nc.drawBitmap(bmp, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+    nc.restore()
+}
+
+@Composable
+private fun FramingPanel(st: VideoState, onSeek: (Long) -> Unit) {
+    VCol {
+        val posUs = st.positionMs * 1000
+        val idx = st.project.clips.indices.lastOrNull { st.project.clipStartUs(it) <= posUs } ?: return@VCol
+        val c = st.project.clips[idx]
+        val startMs = st.project.clipStartUs(idx) / 1000
+        val endMs = startMs + c.outDurationUs / 1000
+        Text(
+            "Para el vídeo en un momento y mueve la imagen de arriba: un dedo para desplazar, dos dedos para el zoom. " +
+                "Luego ve a otro momento y vuelve a encuadrar: la app hace el movimiento suave de un punto a otro.",
+            color = C.Soft, fontSize = 13.sp, lineHeight = 18.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill("⏮ Inicio del clip", false) { onSeek(startMs) }
+            Pill("Final del clip ⏭", false) { onSeek((endMs - 40).coerceAtLeast(startMs)) }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (c.frames.isEmpty()) {
+            Text("Todavía no hay puntos en este clip.", color = C.Sub, fontSize = 12.sp)
+        } else {
+            Text(
+                if (c.frames.size == 1) "1 punto: el encuadre es fijo en todo el clip." else "${c.frames.size} puntos: la imagen se mueve de uno a otro.",
+                color = C.Sub, fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                c.frames.sortedBy { it.atUs }.forEach { f ->
+                    val here = kotlin.math.abs(f.atUs - (posUs - startMs * 1000)) <= 120_000
+                    Row(
+                        Modifier.clip(RoundedCornerShape(50)).background(if (here) C.Amber else C.Card).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "◆ " + fmtMs(f.atUs / 1000) + " · " + String.format(java.util.Locale("es", "ES"), "%.1f×", f.scale),
+                            color = if (here) C.OnAmber else C.Text, fontSize = 13.sp,
+                            modifier = Modifier.clickable { onSeek(startMs + f.atUs / 1000) },
+                        )
+                        Text(
+                            "✕", color = if (here) C.OnAmber else C.Soft, fontSize = 13.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable {
+                                st.change { p -> p.copy(clips = p.clips.mapIndexed { i, x -> if (i == idx) x.copy(frames = x.frames - f) else x }) }
+                            }.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Pill("Quitar todo el encuadre de este clip", false) {
+                st.change { p -> p.copy(clips = p.clips.mapIndexed { i, x -> if (i == idx) x.copy(frames = emptyList()) else x }) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Dale a ▶ para ver el movimiento. Toca un punto para ir a él.", color = C.Sub, fontSize = 12.sp)
     }
 }
 

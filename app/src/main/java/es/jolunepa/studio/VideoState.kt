@@ -173,11 +173,16 @@ class VideoState : LayerHost {
             val end = start + c.outDurationUs
             if (posUs > start + 200_000 && posUs < end - 200_000) {
                 val local = posUs - start
-                val (a, b) = if (c.isImage) {
+                var (a, b) = if (c.isImage) {
                     c.copy(srcDurationUs = local, trimEndUs = local) to c.copy(id = newId(), srcDurationUs = c.srcDurationUs - local, trimEndUs = c.srcDurationUs - local)
                 } else {
                     val src = c.trimStartUs + (local * c.speed).toLong()
                     c.copy(trimEndUs = src) to c.copy(id = newId(), trimStartUs = src)
+                }
+                // El encuadre animado se reparte entre las dos partes sin que cambie lo que se ve.
+                c.framingAt(local)?.let { mid ->
+                    a = a.copy(frames = c.frames.filter { it.atUs < local } + mid.copy(atUs = local))
+                    b = b.copy(frames = listOf(mid.copy(atUs = 0)) + c.frames.filter { it.atUs > local }.map { it.copy(atUs = it.atUs - local) })
                 }
                 change { p -> p.copy(clips = clips.toMutableList().apply { set(i, a); add(i + 1, b) }) }
                 selectedClipId = b.id
