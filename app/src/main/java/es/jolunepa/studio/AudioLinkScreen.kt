@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -161,6 +162,57 @@ object LinkAudio {
             ?: throw IllegalStateException("No se ha creado el MP3")
     }
 
+    /** Descarga el vídeo en MP4 (con el sonido). maxHeight = null: la mejor calidad que haya. */
+    suspend fun downloadVideo(
+        ctx: Context, url: String, maxHeight: Int?, fromS: Int?, toS: Int?,
+        progress: (Float) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
+        val dir = File(ctx.cacheDir, "descargas").apply { deleteRecursively(); mkdirs() }
+        val h = maxHeight?.let { "[height<=$it]" } ?: ""
+        val req = YoutubeDLRequest(url).apply {
+            addOption("--no-playlist")
+            // Primero MP4 con sonido AAC (lo que mejor lee el móvil y la app); si no hay, lo mejor que haya.
+            addOption("-f", "bv*$h[ext=mp4]+ba[ext=m4a]/b$h[ext=mp4]/bv*$h+ba/b$h/best")
+            addOption("--merge-output-format", "mp4")
+            addOption("--add-metadata")
+            addOption("-o", dir.absolutePath + "/%(title).80B.%(ext)s")
+            if (fromS != null && toS != null) {
+                addOption("--download-sections", "*$fromS-$toS")
+                addOption("--force-keyframes-at-cuts")
+            }
+        }
+        YoutubeDL.getInstance().execute(req, JOB) { p, _, _ -> if (p >= 0) progress(p / 100f) }
+        dir.listFiles()?.filter { it.extension.lowercase() in listOf("mp4", "mkv", "webm", "mov") && !it.name.endsWith(".part") }
+            ?.maxByOrNull { it.length() }
+            ?: throw IllegalStateException("No se ha creado el vídeo")
+    }
+
+    /** Copia el vídeo a Películas/jolunepa Studio (aparece en la galería). */
+    suspend fun saveToMovies(ctx: Context, tmp: File, title: String): Uri = withContext(Dispatchers.IO) {
+        val clean = title.replace(Regex("[^\\p{L}\\p{N} ._-]"), " ").replace(Regex("\\s+"), " ").trim().take(80).ifBlank { "video" }
+        val ext = tmp.extension.lowercase().ifBlank { "mp4" }
+        val mime = when (ext) { "webm" -> "video/webm"; "mkv" -> "video/x-matroska"; "mov" -> "video/quicktime"; else -> "video/mp4" }
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "$clean.$ext")
+            put(MediaStore.Video.Media.MIME_TYPE, mime)
+            put(MediaStore.Video.Media.TITLE, title)
+            if (Build.VERSION.SDK_INT >= 29) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/jolunepa Studio")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+        }
+        val r = ctx.contentResolver
+        val uri = r.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("No se ha podido guardar el vídeo")
+        r.openOutputStream(uri)!!.use { o -> tmp.inputStream().use { it.copyTo(o) } }
+        if (Build.VERSION.SDK_INT >= 29) {
+            values.clear(); values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            r.update(uri, values, null, null)
+        }
+        tmp.delete()
+        uri
+    }
+
     fun cancel() { runCatching { YoutubeDL.getInstance().destroyProcessById(JOB) } }
 
     /** Copia el MP3 a Música/jolunepa Studio. */
@@ -210,6 +262,7 @@ fun AudioLinkScreen(
     onBack: () -> Unit,
     onUseInVideo: (List<Uri>, Uri) -> Unit,
     onReel: (Uri) -> Unit,
+    onEditVideo: (Uri) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -223,6 +276,11 @@ fun AudioLinkScreen(
     var trim by remember { mutableStateOf(false) }
     var range by remember { mutableStateOf(0f..1f) }
     var saved by remember { mutableStateOf<Uri?>(null) }
+    var savedVideo by remember { mutableStateOf<Uri?>(null) }
+    val prefs = remember { ctx.getSharedPreferences("descargador", Context.MODE_PRIVATE) }
+    // 0 = audio MP3, 1 = vídeo MP4 (se recuerda la última elección)
+    var mode by remember { mutableStateOf(prefs.getInt("modo", 1)) }
+    var maxH by remember { mutableStateOf(prefs.getInt("altura", 1080)) }
     var downloading by remember { mutableStateOf(false) }
 
     BackHandler {
@@ -239,7 +297,7 @@ fun AudioLinkScreen(
         val u = LinkAudio.extractUrl(url)
         if (u == null) { error = "Pega un enlace que empiece por https://"; return }
         url = u
-        error = null; info = null; saved = null
+        error = null; info = null; saved = null; savedVideo = null
         scope.launch {
             try {
                 LinkAudio.prepare(ctx) { status = it }
@@ -265,10 +323,17 @@ fun AudioLinkScreen(
                 progress = 0f
                 val from = if (trim) range.start.roundToInt() else null
                 val to = if (trim) range.endInclusive.roundToInt() else null
-                val f = LinkAudio.download(ctx, url, kbps, from, to) { p -> progress = p; status = "Descargando… ${(p * 100).roundToInt()} %" }
-                status = "Guardando en Música…"
-                progress = null
-                saved = LinkAudio.saveToMusic(ctx, f, i.title)
+                if (mode == 1) {
+                    val f = LinkAudio.downloadVideo(ctx, url, maxH.takeIf { it > 0 }, from, to) { p -> progress = p; status = "Descargando vídeo… ${(p * 100).roundToInt()} %" }
+                    status = "Guardando en la galería…"
+                    progress = null
+                    savedVideo = LinkAudio.saveToMovies(ctx, f, i.title)
+                } else {
+                    val f = LinkAudio.download(ctx, url, kbps, from, to) { p -> progress = p; status = "Descargando… ${(p * 100).roundToInt()} %" }
+                    status = "Guardando en Música…"
+                    progress = null
+                    saved = LinkAudio.saveToMusic(ctx, f, i.title)
+                }
             } catch (e: Throwable) {
                 if (e !is com.yausername.youtubedl_android.YoutubeDL.CanceledException) error = LinkAudio.friendlyError(e)
             }
@@ -279,9 +344,14 @@ fun AudioLinkScreen(
     LaunchedEffect(Unit) { if (initialUrl != null) search() }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        TopBar("Audio de un enlace", onBack = { if (downloading) LinkAudio.cancel(); onBack() })
+        TopBar("Descargar de un enlace", onBack = { if (downloading) LinkAudio.cancel(); onBack() })
         Spacer(Modifier.height(8.dp))
-        Text("Pega el enlace de un vídeo de YouTube, TikTok, Instagram o Facebook y la app saca el audio en MP3. También puedes compartir el vídeo desde su app y elegir «jl Studio».", color = C.Soft, fontSize = 13.sp)
+        Text("Pega el enlace de un vídeo de YouTube, TikTok, Instagram o Facebook y descárgalo en vídeo MP4 o solo el audio en MP3. También puedes compartirlo desde su app y elegir «jl Studio».", color = C.Soft, fontSize = 13.sp)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill("Vídeo MP4", mode == 1) { mode = 1; prefs.edit().putInt("modo", 1).apply() }
+            Pill("Solo audio MP3", mode == 0) { mode = 0; prefs.edit().putInt("modo", 0).apply() }
+        }
         Spacer(Modifier.height(12.dp))
 
         // Campo del enlace
@@ -352,16 +422,27 @@ fun AudioLinkScreen(
                 }
             }
 
-            if (saved == null && !downloading) {
+            if (saved == null && savedVideo == null && !downloading) {
                 Spacer(Modifier.height(14.dp))
-                SubTitle("Calidad del MP3")
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(128, 192, 320).forEach { k -> Pill("$k kbps", kbps == k) { kbps = k } }
+                if (mode == 1) {
+                    SubTitle("Calidad del vídeo")
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(480 to "480p", 720 to "720p", 1080 to "1080p", 0 to "La mejor").forEach { (hh, label) ->
+                            Pill(label, maxH == hh) { maxH = hh; prefs.edit().putInt("altura", hh).apply() }
+                        }
+                    }
+                    Text("Si el vídeo no tiene esa calidad, se baja la más cercana por debajo.", color = C.Sub, fontSize = 12.sp)
+                } else {
+                    SubTitle("Calidad del MP3")
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(128, 192, 320).forEach { k -> Pill("$k kbps", kbps == k) { kbps = k } }
+                    }
                 }
                 if (i.durationS > 2) {
                     Spacer(Modifier.height(12.dp))
-                    SubTitle("Parte del audio")
+                    SubTitle(if (mode == 1) "Parte del vídeo" else "Parte del audio")
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Pill("Entero", !trim) { trim = false }
@@ -382,9 +463,40 @@ fun AudioLinkScreen(
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                AmberButton("Descargar MP3", Icons.Outlined.Download, Modifier.fillMaxWidth()) { download() }
+                AmberButton(if (mode == 1) "Descargar vídeo" else "Descargar MP3", Icons.Outlined.Download, Modifier.fillMaxWidth()) { download() }
                 Spacer(Modifier.height(8.dp))
-                Text("Úsalo con tus propios vídeos o con música libre. Las canciones con derechos pueden hacer que Instagram o YouTube silencien tu vídeo.", color = C.Sub, fontSize = 12.sp)
+                Text(
+                    if (mode == 1) "Úsalo con tus propios vídeos o con permiso de su autor. Algunos vídeos de Instagram o Facebook piden iniciar sesión y no se pueden bajar."
+                    else "Úsalo con tus propios vídeos o con música libre. Las canciones con derechos pueden hacer que Instagram o YouTube silencien tu vídeo.",
+                    color = C.Sub, fontSize = 12.sp,
+                )
+            }
+        }
+
+        savedVideo?.let { v ->
+            Spacer(Modifier.height(16.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Card).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.CheckCircle, null, tint = C.Sub, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text("Vídeo guardado en la galería", color = C.Text, fontSize = 15.sp)
+                    Text("Carpeta Movies › jolunepa Studio", color = C.Sub, fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            AmberButton("Editar en el editor de vídeo", Icons.Outlined.Movie, Modifier.fillMaxWidth()) { onEditVideo(v) }
+            Spacer(Modifier.height(8.dp))
+            SoftButton("Ver el vídeo", Icons.Outlined.PlayArrow, Modifier.fillMaxWidth()) {
+                runCatching {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(v, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                }.onFailure { Toast.makeText(ctx, "No hay ninguna app para ver vídeos", Toast.LENGTH_SHORT).show() }
+            }
+            Spacer(Modifier.height(8.dp))
+            SoftButton("Descargar otro", Icons.Outlined.ContentPaste, Modifier.fillMaxWidth()) {
+                url = ""; info = null; saved = null; savedVideo = null; error = null
             }
         }
 

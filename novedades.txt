@@ -1,4 +1,5 @@
-Novedades de la versión 1.11.0:
-- Quitar el ruido del viento: toca un vídeo y pulsa «Viento». Elige Suave, Medio o Fuerte; quita el retumbar grave del viento y deja el canto de las aves.
-- Botones para comparar «Original» y «Sin viento» antes de guardar.
-- Se puede aplicar a todos los vídeos del montaje con un toque.
+Novedades de la versión 1.12.0:
+- Descargar vídeos de YouTube, TikTok, Instagram, Facebook y más: pega el enlace o compártelo con «jl Studio» y elige «Vídeo MP4».
+- Calidad a elegir: 480p, 720p, 1080p o la mejor que haya, entero o solo un trozo.
+- El vídeo se guarda en la galería (Movies › jolunepa Studio) y se puede abrir directamente en el editor de vídeo.
+- Sigue estando la opción de bajar solo el audio en MP3.

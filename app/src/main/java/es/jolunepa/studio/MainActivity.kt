@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.ui.graphics.asImageBitmap
@@ -197,6 +198,7 @@ fun App() {
                 onBack = { screen = Screen.Home },
                 onUseInVideo = { uris, m -> screen = Screen.VideoEditor(uris, null, music = m) },
                 onReel = { m -> screen = Screen.Reel(m) },
+                onEditVideo = { v -> screen = Screen.VideoEditor(listOf(v), null) },
             )
             is Screen.Reel -> ReelScreen(initialMusic = s.music, onBack = { screen = Screen.Home }) { p, layers ->
                 screen = Screen.VideoEditor(emptyList(), null, prebuilt = p to layers)
@@ -363,7 +365,7 @@ fun HomeScreen(
                 pickCarousel.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
             Tile("Miniatura YouTube", Icons.Outlined.SmartDisplay, Modifier.weight(1f)) { thumbStyle = true }
-            Tile("Audio MP3 de enlace", Icons.Outlined.LibraryMusic, Modifier.weight(1f), onClick = onAudioLink)
+            Tile("Descargar de enlace", Icons.Outlined.Download, Modifier.weight(1f), onClick = onAudioLink)
         }
         if (projects.isNotEmpty()) {
             Spacer(Modifier.height(18.dp))
