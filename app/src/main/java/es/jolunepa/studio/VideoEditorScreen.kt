@@ -234,8 +234,12 @@ fun VideoEditorScreen(
     // Reproductor de vista previa: se rehace cuando cambia el proyecto.
     LaunchedEffect(st.project, loading, previewLevel) {
         if (loading) return@LaunchedEffect
-        delay(300)
-        val proj = st.project
+        delay(450)
+        val proj0 = st.project
+        // Fotos reducidas para la vista previa (más ligera); el vídeo guardado usa las originales.
+        val proj = withContext(Dispatchers.IO) {
+            proj0.copy(clips = proj0.clips.map { c -> if (c.isImage) c.copy(uri = VideoEngine.previewProxy(ctx, c.uri)) else c })
+        }
         val old = player
         val wasPlaying = old?.isPlaying == true
         val pos = st.positionMs
@@ -246,7 +250,9 @@ fun VideoEditorScreen(
         if (level >= 5) { previewError = true; return@LaunchedEffect }
         try {
             val (w, h) = proj.outputSize(720)
-            val comp = VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 4, cut = level.coerceIn(1, 3), preview = true)
+            val comp = withContext(Dispatchers.Default) {
+                VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 4, cut = level.coerceIn(1, 3), preview = true)
+            }
             val p = CompositionPlayer.Builder(ctx).build()
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {

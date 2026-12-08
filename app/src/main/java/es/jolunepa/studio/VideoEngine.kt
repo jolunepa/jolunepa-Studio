@@ -322,6 +322,43 @@ class LayerOverlay(
 }
 
 object VideoEngine {
+    /**
+     * Copia reducida de una foto para la vista previa (las fotos de cámara de 24 MP bloquean el móvil).
+     * Se guarda en caché y se reutiliza. El vídeo guardado usa siempre la foto original.
+     */
+    fun previewProxy(ctx: Context, uri: Uri, maxSide: Int = 1600): Uri {
+        return runCatching {
+            val dir = File(ctx.cacheDir, "vista-previa").apply { mkdirs() }
+            val key = java.security.MessageDigest.getInstance("MD5").digest(uri.toString().toByteArray()).joinToString("") { "%02x".format(it) }
+            val out = File(dir, "$key-$maxSide.jpg")
+            if (out.exists() && out.length() > 0) return Uri.fromFile(out)
+            val r = ctx.contentResolver
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            r.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0) return uri
+            if (maxOf(bounds.outWidth, bounds.outHeight) <= maxSide) return uri
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            var bmp = r.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) } ?: return uri
+            val big = maxOf(bmp.width, bmp.height)
+            if (big > maxSide) {
+                val k = maxSide.toFloat() / big
+                bmp = android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt().coerceAtLeast(1), (bmp.height * k).toInt().coerceAtLeast(1), true)
+            }
+            // Se aplica el giro de la foto (EXIF) a los píxeles, para que se vea igual que la original.
+            val deg = r.openInputStream(uri)?.use { androidx.exifinterface.media.ExifInterface(it).rotationDegrees } ?: 0
+            if (deg != 0) {
+                val m = android.graphics.Matrix().apply { postRotate(deg.toFloat()) }
+                bmp = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            }
+            val tmp = File(dir, "$key.tmp")
+            tmp.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+            tmp.renameTo(out)
+            Uri.fromFile(out)
+        }.getOrDefault(uri)
+    }
+
 
     fun isImage(ctx: Context, uri: Uri): Boolean =
         (ctx.contentResolver.getType(uri) ?: "").startsWith("image")

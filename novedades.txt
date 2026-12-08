@@ -1,4 +1,3 @@
-Novedades de la versión 1.9.2:
-- Arreglado el aviso de la vista previa «sin ajustes de volumen»: la vista previa ya no procesa el sonido por su cuenta, así que muestra el montaje completo sin avisos.
-- Los fundidos de sonido al principio y al final se oyen también en la vista previa.
-- Si hubiera algún fallo, el aviso da más detalles para arreglarlo.
+Novedades de la versión 1.9.3:
+- Arreglado el bloqueo «jl Studio no responde» al cambiar efectos o autozoom con fotos grandes de cámara.
+- La vista previa usa copias reducidas de las fotos, así va más fluida. El vídeo guardado sigue usando las fotos originales a toda calidad.
