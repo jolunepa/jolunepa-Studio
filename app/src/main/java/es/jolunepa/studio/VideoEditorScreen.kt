@@ -1,5 +1,7 @@
 package es.jolunepa.studio
 
+import kotlin.math.roundToInt
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -142,6 +144,7 @@ enum class VPanel(val title: String) {
     FX("Efectos"),
     VOICE("Volumen de la voz"),
     FRAMING("Encuadre animado"),
+    ALL_PHOTOS("Duración de todas las fotos"),
 }
 
 /** Lo necesario para encuadrar con los dedos en la vista previa. */
@@ -842,7 +845,8 @@ fun VideoEditorScreen(
                     when (p) {
                         VPanel.SPEED -> SpeedPanel(st)
                         VPanel.VOLUME -> VolumePanel(st)
-                        VPanel.DURATION -> DurationPanel(st)
+                        VPanel.DURATION -> DurationPanel(st) { panel = VPanel.ALL_PHOTOS }
+                        VPanel.ALL_PHOTOS -> AllPhotosPanel(st)
                         VPanel.SOUND -> SoundPanel(st) { startVoice() }
                         VPanel.SUBS -> SubtitlesPanel(st, onAuto = { autoSubtitles() }) { ms -> seek(ms) }
                         VPanel.VOICE -> VoicePanel(st)
@@ -961,6 +965,10 @@ fun VideoEditorScreen(
                     VTool("Sacar foto", Icons.Outlined.PhotoCamera) { capturePhoto() },
                     VTool("Voz", Icons.Outlined.Mic) { startVoice() },
                     VTool("Audio", Icons.Outlined.MusicNote) { panel = VPanel.SOUND },
+                    VTool("Duración fotos", Icons.Outlined.Timer) {
+                        if (st.project.clips.none { it.isImage }) Toast.makeText(ctx, "Este montaje no tiene fotos", Toast.LENGTH_SHORT).show()
+                        else panel = VPanel.ALL_PHOTOS
+                    },
                     VTool("Subtítulos", Icons.Outlined.Subtitles) { panel = VPanel.SUBS },
                     VTool("Superponer", Icons.Outlined.PictureInPicture) {
                         pickPip.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
@@ -1303,9 +1311,19 @@ private fun VolumePanel(st: VideoState) {
 }
 
 @Composable
-private fun DurationPanel(st: VideoState) {
+private fun DurationPanel(st: VideoState, onAll: () -> Unit) {
     VCol {
         val c = st.selectedClip ?: return@VCol
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(2, 3, 4, 5, 6, 8, 10).forEach { s ->
+                val d = s * 1_000_000L
+                Pill("$s s", c.srcDurationUs == d) {
+                    st.change { pr -> pr }
+                    st.updateClip(c.id) { it.copy(srcDurationUs = d, trimEndUs = d, frames = it.withFramesScaled(d)) }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         LabeledSlider(
             "Duración", c.srcDurationUs / 1_000_000f, 0.5f..15f,
             { v -> st.beginEdit(); st.updateClip(c.id) { val d = (v * 1_000_000).toLong(); it.copy(srcDurationUs = d, trimEndUs = d, frames = it.withFramesScaled(d)) } },
@@ -1313,6 +1331,52 @@ private fun DurationPanel(st: VideoState) {
         ) { String.format(java.util.Locale("es", "ES"), "%.1f s", it) }
         Spacer(Modifier.height(8.dp))
         Text("También puedes alargarla arrastrando su borde derecho en la línea de tiempo.", color = C.Sub, fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
+        val n = st.project.clips.count { it.isImage }
+        if (n > 1) {
+            SoftButton("Poner ${String.format(java.util.Locale("es", "ES"), "%.1f", c.srcDurationUs / 1_000_000f)} s a las $n fotos", Icons.Outlined.Timer, Modifier.fillMaxWidth()) {
+                val d = c.srcDurationUs
+                st.change { pr -> pr.copy(clips = pr.clips.map { if (it.isImage) it.copy(srcDurationUs = d, trimEndUs = d, frames = it.withFramesScaled(d)) else it }) }
+            }
+            Spacer(Modifier.height(6.dp))
+            Pill("Más opciones para todas las fotos", false, onClick = onAll)
+        }
+    }
+}
+
+/** Cambia de una vez lo que dura cada foto del montaje (los vídeos no se tocan). */
+@Composable
+private fun AllPhotosPanel(st: VideoState) {
+    VCol {
+        val photos = st.project.clips.filter { it.isImage }
+        if (photos.isEmpty()) { Text("Este montaje no tiene fotos.", color = C.Sub, fontSize = 13.sp); return@VCol }
+        val same = photos.map { it.srcDurationUs }.distinct().singleOrNull()
+        var sec by remember { mutableStateOf((same ?: 3_000_000L) / 1_000_000f) }
+        fun apply(s: Float) {
+            val d = (s * 1_000_000).toLong()
+            st.change { pr -> pr.copy(clips = pr.clips.map { if (it.isImage) it.copy(srcDurationUs = d, trimEndUs = d, frames = it.withFramesScaled(d)) else it }) }
+        }
+        Text(
+            if (same != null) "Ahora las ${photos.size} fotos duran ${String.format(java.util.Locale("es", "ES"), "%.1f", same / 1_000_000f)} s cada una."
+            else "Ahora tus ${photos.size} fotos tienen duraciones distintas.",
+            color = C.Soft, fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(2, 3, 4, 5, 6, 8, 10).forEach { s ->
+                Pill("$s s", same == s * 1_000_000L) { sec = s.toFloat(); apply(s.toFloat()) }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        LabeledSlider("Cada foto", sec, 0.5f..15f, { sec = (it * 2).roundToInt() / 2f }, { apply(sec) }) {
+            String.format(java.util.Locale("es", "ES"), "%.1f s", it)
+        }
+        Spacer(Modifier.height(6.dp))
+        val total = st.project.clips.sumOf { if (it.isImage) (sec * 1_000_000).toLong() else it.outDurationUs } / 1_000_000f
+        Text(
+            "Con ${String.format(java.util.Locale("es", "ES"), "%.1f", sec)} s por foto, el vídeo dura unos ${total.roundToInt()} s. Los vídeos no cambian.",
+            color = C.Sub, fontSize = 12.sp,
+        )
     }
 }
 

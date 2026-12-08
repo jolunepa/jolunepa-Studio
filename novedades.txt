@@ -1,3 +1,4 @@
-Novedades de la versión 1.9.4 (revisión general):
-- Mientras se prepara la vista previa aparece «Preparando la vista previa…» en lugar de una pantalla negra.
-- Si compartes un enlace de YouTube o TikTok mientras editas o guardas un vídeo, ya no se interrumpe lo que estás haciendo: el enlace se abre al volver al inicio.
+Novedades de la versión 1.10.0:
+- Nuevo botón «Duración fotos» en la barra del editor de vídeo: elige 2, 3, 4, 5, 6, 8 o 10 segundos (o la que quieras con el deslizador) y se aplica a todas las fotos a la vez. Los vídeos no cambian.
+- Al tocar una foto, en «Duración» hay botones rápidos de segundos y un botón para poner esa misma duración a todas las fotos.
+- El encuadre animado de cada foto se ajusta solo a la nueva duración.
