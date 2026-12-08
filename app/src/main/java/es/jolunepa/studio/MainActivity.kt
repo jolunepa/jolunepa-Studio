@@ -135,10 +135,19 @@ fun App() {
         release = withContext(Dispatchers.IO) { Updater.check() }
     }
     val shared = SharedLink.url.value
-    LaunchedEffect(shared) {
-        if (shared != null) {
-            if (screen != Screen.Welcome) screen = Screen.AudioLink(shared)
-            SharedLink.url.value = null
+    var toldShared by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(shared, screen) {
+        if (shared == null) return@LaunchedEffect
+        when (screen) {
+            Screen.Home, is Screen.AudioLink -> {
+                screen = Screen.AudioLink(shared)
+                SharedLink.url.value = null
+            }
+            // Si estás editando o guardando, no se interrumpe: el enlace se abre al volver al inicio.
+            else -> if (toldShared != shared) {
+                toldShared = shared
+                android.widget.Toast.makeText(ctx, "Enlace recibido: se abrirá cuando vuelvas al inicio", android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
 

@@ -769,6 +769,12 @@ fun VideoEditorScreen(
                         Text("Grabando ${fmtMs(recElapsed)}", color = Color.White, fontSize = 13.sp)
                     }
                 }
+                if (player == null && previewLevel < 5 && st.project.clips.isNotEmpty() && panel != VPanel.FRAMING) {
+                    Text(
+                        "Preparando la vista previa…", color = C.Soft, fontSize = 12.sp,
+                        modifier = Modifier.align(Alignment.Center).background(Color(0x99173404), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
                 if (previewError && previewLevel > 2) {
                     var showDetail by remember { mutableStateOf(false) }
                     Column(

@@ -1,3 +1,3 @@
-Novedades de la versión 1.9.3:
-- Arreglado el bloqueo «jl Studio no responde» al cambiar efectos o autozoom con fotos grandes de cámara.
-- La vista previa usa copias reducidas de las fotos, así va más fluida. El vídeo guardado sigue usando las fotos originales a toda calidad.
+Novedades de la versión 1.9.4 (revisión general):
+- Mientras se prepara la vista previa aparece «Preparando la vista previa…» en lugar de una pantalla negra.
+- Si compartes un enlace de YouTube o TikTok mientras editas o guardas un vídeo, ya no se interrumpe lo que estás haciendo: el enlace se abre al volver al inicio.
