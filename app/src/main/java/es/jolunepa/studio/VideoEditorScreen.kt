@@ -113,6 +113,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.material.icons.outlined.OpenWith
+import androidx.compose.material.icons.outlined.Air
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -145,6 +146,7 @@ enum class VPanel(val title: String) {
     VOICE("Volumen de la voz"),
     FRAMING("Encuadre animado"),
     ALL_PHOTOS("Duración de todas las fotos"),
+    WIND("Quitar ruido del viento"),
 }
 
 /** Lo necesario para encuadrar con los dedos en la vista previa. */
@@ -847,6 +849,7 @@ fun VideoEditorScreen(
                         VPanel.VOLUME -> VolumePanel(st)
                         VPanel.DURATION -> DurationPanel(st) { panel = VPanel.ALL_PHOTOS }
                         VPanel.ALL_PHOTOS -> AllPhotosPanel(st)
+                        VPanel.WIND -> WindPanel(st)
                         VPanel.SOUND -> SoundPanel(st) { startVoice() }
                         VPanel.SUBS -> SubtitlesPanel(st, onAuto = { autoSubtitles() }) { ms -> seek(ms) }
                         VPanel.VOICE -> VoicePanel(st)
@@ -917,6 +920,10 @@ fun VideoEditorScreen(
                         panel = VPanel.FRAMING
                     },
                     VTool("Autozoom", Icons.Outlined.ZoomIn) { panel = VPanel.MOTION },
+                    VTool("Viento", Icons.Outlined.Air) {
+                        if (clip.isImage) Toast.makeText(ctx, "Las fotos no tienen sonido. Elige un vídeo.", Toast.LENGTH_SHORT).show()
+                        else { player?.pause(); panel = VPanel.WIND }
+                    },
                     VTool("Encuadrar ave", Icons.Outlined.CenterFocusStrong) { focusBird(clip) },
                     VTool("Sacar foto", Icons.Outlined.PhotoCamera) { capturePhoto() },
                     VTool("Efectos", Icons.Outlined.AutoAwesome) { panel = VPanel.FX },
@@ -1340,6 +1347,67 @@ private fun DurationPanel(st: VideoState, onAll: () -> Unit) {
             }
             Spacer(Modifier.height(6.dp))
             Pill("Más opciones para todas las fotos", false, onClick = onAll)
+        }
+    }
+}
+
+@Composable
+private fun WindPanel(st: VideoState) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var sample by remember { mutableStateOf<FloatArray?>(null) }
+    var loadingSample by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(-1) }
+    DisposableEffect(Unit) { onDispose { WindPreview.stop() } }
+    VCol {
+        val c = st.selectedClip ?: return@VCol
+        if (c.isImage) { Text("Las fotos no tienen sonido.", color = C.Sub, fontSize = 13.sp); return@VCol }
+        val rate = 44100
+        Text(
+            "Quita el retumbar grave que hace el viento en el micrófono. El canto de las aves, que es más agudo, se mantiene.",
+            color = C.Soft, fontSize = 13.sp, lineHeight = 18.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            WIND_LEVELS.forEachIndexed { i, name ->
+                Pill(name, c.wind == i) {
+                    st.change { pr -> pr }
+                    st.updateClip(c.id) { it.copy(wind = i) }
+                    if (playing >= 0) sample?.let { WindPreview.play(it, rate, i); playing = i }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        SubTitle("Compara antes de guardar")
+        Spacer(Modifier.height(6.dp))
+        fun listen(level: Int) {
+            val s = sample
+            if (s != null) { WindPreview.play(s, rate, level); playing = level; return }
+            if (loadingSample) return
+            loadingSample = true
+            scope.launch {
+                val pcm = withContext(Dispatchers.IO) { runCatching { AudioDecode.monoPcm(ctx, c.uri, rate, 8, c.trimStartUs) }.getOrNull() }
+                loadingSample = false
+                if (pcm == null || pcm.isEmpty()) {
+                    Toast.makeText(ctx, "Este vídeo no tiene sonido", Toast.LENGTH_SHORT).show()
+                } else {
+                    sample = pcm; WindPreview.play(pcm, rate, level); playing = level
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SoftButton(if (loadingSample) "Cargando…" else "▶ Original", modifier = Modifier.weight(1f)) { listen(0) }
+            AmberButton("▶ Sin viento", modifier = Modifier.weight(1f)) { listen(c.wind.coerceAtLeast(2)) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Se escuchan los primeros 8 segundos del clip. En la vista previa del vídeo suena sin filtrar; el vídeo guardado sale ya limpio.", color = C.Sub, fontSize = 12.sp)
+        val videos = st.project.clips.count { !it.isImage }
+        if (videos > 1 && c.wind > 0) {
+            Spacer(Modifier.height(10.dp))
+            Pill("Aplicar «${WIND_LEVELS[c.wind]}» a los $videos vídeos", false) {
+                st.change { pr -> pr.copy(clips = pr.clips.map { if (!it.isImage) it.copy(wind = c.wind) else it }) }
+                Toast.makeText(ctx, "Aplicado a todos los vídeos", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 }

@@ -42,7 +42,7 @@ object Projects {
         put("w", c.width); put("h", c.height); put("ts", c.trimStartUs); put("te", c.trimEndUs)
         put("speed", c.speed.toDouble()); put("vol", c.volume.toDouble()); put("muted", c.muted)
         put("rot", c.rotation); put("flip", c.flip); put("trans", c.transitionAfter)
-        put("motion", c.motion); put("fx", c.effect); put("fx2", c.focusX.toDouble()); put("fy", c.focusY.toDouble())
+        put("motion", c.motion); put("fx", c.effect); put("fx2", c.focusX.toDouble()); put("fy", c.focusY.toDouble()); put("wind", c.wind)
         if (c.frames.isNotEmpty()) put("frames", JSONArray().apply {
             c.frames.forEach { f -> put(JSONObject().apply { put("t", f.atUs); put("s", f.scale.toDouble()); put("x", f.x.toDouble()); put("y", f.y.toDouble()) }) }
         })
@@ -58,6 +58,7 @@ object Projects {
             muted = o.optBoolean("muted"), rotation = o.optInt("rot"), flip = o.optBoolean("flip"),
             transitionAfter = o.optBoolean("trans"), motion = o.optInt("motion"), effect = o.optInt("fx"),
             focusX = o.optDouble("fx2", 0.5).toFloat(), focusY = o.optDouble("fy", 0.5).toFloat(),
+            wind = o.optInt("wind", 0),
             frames = o.optJSONArray("frames")?.let { a ->
                 (0 until a.length()).map { i ->
                     val f = a.getJSONObject(i)

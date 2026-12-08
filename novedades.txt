@@ -1,4 +1,4 @@
-Novedades de la versión 1.10.0:
-- Nuevo botón «Duración fotos» en la barra del editor de vídeo: elige 2, 3, 4, 5, 6, 8 o 10 segundos (o la que quieras con el deslizador) y se aplica a todas las fotos a la vez. Los vídeos no cambian.
-- Al tocar una foto, en «Duración» hay botones rápidos de segundos y un botón para poner esa misma duración a todas las fotos.
-- El encuadre animado de cada foto se ajusta solo a la nueva duración.
+Novedades de la versión 1.11.0:
+- Quitar el ruido del viento: toca un vídeo y pulsa «Viento». Elige Suave, Medio o Fuerte; quita el retumbar grave del viento y deja el canto de las aves.
+- Botones para comparar «Original» y «Sin viento» antes de guardar.
+- Se puede aplicar a todos los vídeos del montaje con un toque.

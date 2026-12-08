@@ -473,6 +473,7 @@ object VideoEngine {
                 audio.add(pair.first)
                 video.add(pair.second)
             }
+            if (!simple && !noAudioFx && !c.isImage && !c.muted && c.wind > 0) audio.add(WindAudioProcessor(c.wind))
             if (!simple && !noAudioFx && !c.isImage && !c.muted && (c.volume != 1f || ducks.isNotEmpty())) {
                 audio.add(GainAudioProcessor(c.volume, offsetUs = p.clipStartUs(idx), ducks = ducks))
             }

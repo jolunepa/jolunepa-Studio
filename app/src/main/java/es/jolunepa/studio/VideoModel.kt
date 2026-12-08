@@ -32,6 +32,8 @@ data class Clip(
     val focusY: Float = 0.5f,
     /** Encuadre animado: puntos con zoom y desplazamiento a lo largo del clip. */
     val frames: List<Framing> = emptyList(),
+    /** Quitar el ruido del viento: 0 no, 1 suave, 2 medio, 3 fuerte. */
+    val wind: Int = 0,
 ) {
     /** Pasa el autozoom (acercar, alejar, desplazar) a puntos de encuadre que se pueden tocar con los dedos. */
     fun motionAsFrames(): Clip {

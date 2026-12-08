@@ -166,7 +166,7 @@ object BeatDetector {
 
 /** Decodifica audio a muestras mono (de -1 a 1) a una frecuencia dada. */
 object AudioDecode {
-    fun monoPcm(ctx: android.content.Context, uri: android.net.Uri, outRate: Int, maxSeconds: Int): FloatArray? {
+    fun monoPcm(ctx: android.content.Context, uri: android.net.Uri, outRate: Int, maxSeconds: Int, startUs: Long = 0): FloatArray? {
         val ex = android.media.MediaExtractor()
         try {
             if (uri.scheme == "file") ex.setDataSource(uri.path!!) else ex.setDataSource(ctx, uri, null)
@@ -176,6 +176,7 @@ object AudioDecode {
             }
             if (track < 0) return null
             ex.selectTrack(track)
+            if (startUs > 0) ex.seekTo(startUs, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val fmt = ex.getTrackFormat(track)
             val codec = android.media.MediaCodec.createDecoderByType(fmt.getString(android.media.MediaFormat.KEY_MIME)!!)
             codec.configure(fmt, null, null, 0)
