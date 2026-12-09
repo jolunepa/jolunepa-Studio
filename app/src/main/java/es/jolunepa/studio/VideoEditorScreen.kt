@@ -1217,10 +1217,16 @@ private fun VideoPreview(
                     }
                 }
                 if (showSafe && st.draggingLayer && st.project.preset.safeZones) {
-                    val z = Color(0x40E24B4A)
+                    // Zonas que tapan los botones de la red (me gusta, comentarios, nombre…): más marcadas para que se vean bien.
+                    val z = Color(0x73E24B4A)
+                    val edge = Color(0xE6E24B4A)
+                    val sw = 2.dp.toPx()
                     drawRect(z, Offset(0f, 0f), Size(W, H * 0.13f))
                     drawRect(z, Offset(0f, H * 0.78f), Size(W, H * 0.22f))
                     drawRect(z, Offset(W * 0.86f, H * 0.13f), Size(W * 0.14f, H * 0.65f))
+                    drawLine(edge, Offset(0f, H * 0.13f), Offset(W, H * 0.13f), sw)
+                    drawLine(edge, Offset(0f, H * 0.78f), Offset(W, H * 0.78f), sw)
+                    drawLine(edge, Offset(W * 0.86f, H * 0.13f), Offset(W * 0.86f, H * 0.78f), sw)
                 }
             }
         }
