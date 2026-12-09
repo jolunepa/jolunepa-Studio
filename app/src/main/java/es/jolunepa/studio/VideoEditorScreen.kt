@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -1067,13 +1068,17 @@ fun VideoEditorScreen(
                 LazyRow(Modifier.weight(1f)) {
                     items(tools.size) { i ->
                         val t = tools[i]
+                        // El ancho se adapta al texto, así el icono queda siempre centrado sobre su nombre.
                         Column(
-                            Modifier.width(66.dp).clickable(onClick = t.onClick).padding(vertical = 4.dp),
+                            Modifier.widthIn(min = 66.dp).clickable(onClick = t.onClick).padding(horizontal = 6.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Icon(t.icon, null, tint = if (t.accent) C.Amber else C.Soft, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.height(3.dp))
-                            Text(t.label, color = if (t.accent) C.Amber else C.Soft, fontSize = 10.sp, maxLines = 1)
+                            Text(
+                                t.label, color = if (t.accent) C.Amber else C.Soft, fontSize = 10.sp,
+                                maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
                         }
                     }
                 }

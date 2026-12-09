@@ -1,2 +1,2 @@
-Novedades de la versión 1.13.1:
-- Las bandas rojas que marcan dónde van los «me gusta», comentarios y el nombre en Reels, TikTok y Shorts se ven ahora más fuertes y con un borde, para distinguirlas mejor.
+Novedades de la versión 1.13.2:
+- Barra de herramientas del editor de vídeo: cada icono queda centrado sobre su nombre, también en los nombres largos como «Duración fotos».
