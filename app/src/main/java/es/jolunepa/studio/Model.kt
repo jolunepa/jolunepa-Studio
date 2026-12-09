@@ -71,6 +71,8 @@ data class Layer(
     /** Solo vídeo superpuesto: duración del archivo y desde dónde empieza. */
     val srcDurUs: Long = 0,
     val trimStartUs: Long = 0,
+    /** Animación de entrada y salida (índice de TEXT_ANIMS). */
+    val anim: Int = 0,
 ) {
     val isSubtitle: Boolean get() = name == SUBTITLE
 
@@ -93,6 +95,7 @@ data class Layer(
         put("startMs", startMs); put("endMs", endMs)
         put("srcDurUs", srcDurUs); put("trimStartUs", trimStartUs)
         put("bgStyle", bgStyle); put("bgColor", bgColor); put("bgOpacity", bgOpacity.toDouble())
+        put("anim", anim)
     }
 
     companion object {
@@ -123,6 +126,7 @@ data class Layer(
             bgOpacity = o.optDouble("bgOpacity", 0.6).toFloat(),
             srcDurUs = o.optLong("srcDurUs", 0),
             trimStartUs = o.optLong("trimStartUs", 0),
+            anim = o.optInt("anim", 0),
         )
     }
 }

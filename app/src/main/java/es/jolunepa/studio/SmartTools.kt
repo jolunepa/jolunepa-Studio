@@ -111,6 +111,20 @@ object AutoEnhance {
 }
 
 /** Detecta el pulso de una canción para cortar el reel al ritmo. */
+/** Guarda el ritmo de cada canción ya analizada (para el efecto «Latido con la música»). */
+object BeatCache {
+    private val cache = HashMap<String, Pair<Long, Long>>()
+
+    @Synchronized
+    fun get(ctx: android.content.Context, uri: android.net.Uri): Pair<Long, Long> {
+        val k = uri.toString()
+        cache[k]?.let { return it }
+        val r = BeatDetector.analyze(ctx, uri) ?: (500_000L to 0L)
+        cache[k] = r
+        return r
+    }
+}
+
 object BeatDetector {
     /**
      * Devuelve la duración de un pulso en microsegundos (entre 70 y 160 pulsos por minuto)

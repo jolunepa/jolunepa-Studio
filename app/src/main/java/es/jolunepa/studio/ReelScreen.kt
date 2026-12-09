@@ -285,7 +285,7 @@ fun buildReel(
             // De los vídeos se coge un trozo del principio, como mucho el doble que una foto.
             c.copy(trimEndUs = minOf(c.srcDurationUs, if (targetUs != null) dur else dur * 2))
         }
-        clip = clip.copy(motion = motions[i % motions.size], transitionAfter = fades && i < media.size - 1)
+        clip = clip.copy(motion = motions[i % motions.size], transition = if (fades && i < media.size - 1) 1 else 0)
         if (findBird) {
             VideoEngine.frame(ctx, clip, clip.trimStartUs, 1024)?.let { f ->
                 BirdFinder.find(f)?.let { box -> clip = clip.copy(focusX = box.centerX(), focusY = box.centerY()) }

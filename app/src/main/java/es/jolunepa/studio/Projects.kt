@@ -41,7 +41,7 @@ object Projects {
         put("uri", c.uri.toString()); put("img", c.isImage); put("dur", c.srcDurationUs)
         put("w", c.width); put("h", c.height); put("ts", c.trimStartUs); put("te", c.trimEndUs)
         put("speed", c.speed.toDouble()); put("vol", c.volume.toDouble()); put("muted", c.muted)
-        put("rot", c.rotation); put("flip", c.flip); put("trans", c.transitionAfter)
+        put("rot", c.rotation); put("flip", c.flip); put("trans", c.transitionAfter); put("trn", c.transition)
         put("motion", c.motion); put("fx", c.effect); put("fx2", c.focusX.toDouble()); put("fy", c.focusY.toDouble()); put("wind", c.wind)
         if (c.frames.isNotEmpty()) put("frames", JSONArray().apply {
             c.frames.forEach { f -> put(JSONObject().apply { put("t", f.atUs); put("s", f.scale.toDouble()); put("x", f.x.toDouble()); put("y", f.y.toDouble()) }) }
@@ -56,7 +56,7 @@ object Projects {
             trimStartUs = o.optLong("ts", 0), trimEndUs = o.optLong("te", dur),
             speed = o.optDouble("speed", 1.0).toFloat(), volume = o.optDouble("vol", 1.0).toFloat(),
             muted = o.optBoolean("muted"), rotation = o.optInt("rot"), flip = o.optBoolean("flip"),
-            transitionAfter = o.optBoolean("trans"), motion = o.optInt("motion"), effect = o.optInt("fx"),
+            transition = o.optInt("trn", if (o.optBoolean("trans")) 1 else 0), motion = o.optInt("motion"), effect = o.optInt("fx"),
             focusX = o.optDouble("fx2", 0.5).toFloat(), focusY = o.optDouble("fy", 0.5).toFloat(),
             wind = o.optInt("wind", 0),
             frames = o.optJSONArray("frames")?.let { a ->
@@ -91,7 +91,7 @@ object Projects {
         put("voices", JSONArray().apply { p.voices.forEach { put(voiceJson(it)) } })
         put("duck", p.duck)
         put("afi", p.audioFadeIn); put("afo", p.audioFadeOut); put("vfi", p.videoFadeIn); put("vfo", p.videoFadeOut)
-        put("preset", p.preset.name); put("fill", p.fill); put("filter", p.filter.name)
+        put("preset", p.preset.name); put("fill", p.fill); put("filter", p.filter.name); put("blurBg", p.blurBg)
         put("b", p.adjust.brightness.toDouble()); put("c", p.adjust.contrast.toDouble()); put("s", p.adjust.saturation.toDouble())
     }
 
@@ -109,6 +109,7 @@ object Projects {
             preset = runCatching { VideoPreset.valueOf(o.optString("preset")) }.getOrDefault(VideoPreset.IG_REELS),
             fill = o.optBoolean("fill", true),
             filter = runCatching { FilterPreset.valueOf(o.optString("filter")) }.getOrDefault(FilterPreset.NONE),
+            blurBg = o.optBoolean("blurBg", false),
             adjust = Adjust(o.optDouble("b", 0.0).toFloat(), o.optDouble("c", 0.0).toFloat(), o.optDouble("s", 0.0).toFloat()),
         )
     }

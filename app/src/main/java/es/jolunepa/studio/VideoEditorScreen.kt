@@ -114,6 +114,8 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Air
+import androidx.compose.material.icons.outlined.PauseCircle
+import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -147,6 +149,8 @@ enum class VPanel(val title: String) {
     FRAMING("Encuadre animado"),
     ALL_PHOTOS("Duración de todas las fotos"),
     WIND("Quitar ruido del viento"),
+    TRANSITION("Transición entre clips"),
+    ANIM("Animación"),
 }
 
 /** Lo necesario para encuadrar con los dedos en la vista previa. */
@@ -180,6 +184,7 @@ fun VideoEditorScreen(
     var stillFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var stillPlaying by remember { mutableStateOf(false) }
     var framingBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var transIndex by remember { mutableStateOf(-1) }
     var askExit by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
     var showSafe by remember { mutableStateOf(true) }
@@ -256,7 +261,7 @@ fun VideoEditorScreen(
         try {
             val (w, h) = proj.outputSize(720)
             val comp = withContext(Dispatchers.Default) {
-                VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 4, cut = level.coerceIn(1, 3), preview = true)
+                VideoEngine.buildComposition(ctx, proj, w, h, emptyList(), false, simple = level == 4, cut = level.coerceIn(1, 3), preview = true, noShaders = level >= 3)
             }
             val p = CompositionPlayer.Builder(ctx).build()
             p.addListener(object : Player.Listener {
@@ -509,6 +514,56 @@ fun VideoEditorScreen(
 
     // ---- Sacar una foto del vídeo ----
     var captured by remember { mutableStateOf<Uri?>(null) }
+    /** Congela la imagen: mete 2 s del fotograma actual parado justo en ese punto. */
+    fun freezeFrame() {
+        val pos = st.positionMs * 1000
+        val clips = st.project.clips
+        var start = 0L
+        var idx = -1
+        for ((i, c) in clips.withIndex()) {
+            if (pos < start + c.outDurationUs) { idx = i; break }
+            start += c.outDurationUs
+        }
+        if (idx < 0) return
+        val c = clips[idx]
+        if (c.isImage) { Toast.makeText(ctx, "Congelar es para vídeos", Toast.LENGTH_SHORT).show(); return }
+        val local = (pos - start).coerceAtLeast(0)
+        player?.pause()
+        scope.launch {
+            busy = "Congelando la imagen…"
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val r = android.media.MediaMetadataRetriever()
+                    val raw = try {
+                        r.setDataSource(ctx, c.uri)
+                        r.getFrameAtTime(c.trimStartUs + (local * c.speed).toLong(), android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+                    } finally {
+                        r.release()
+                    } ?: error("sin fotograma")
+                    val dir = java.io.File(ctx.filesDir, "congelados").apply { mkdirs() }
+                    val f = java.io.File(dir, "congelado_${System.currentTimeMillis()}.jpg")
+                    f.outputStream().use { raw.compress(android.graphics.Bitmap.CompressFormat.JPEG, 93, it) }
+                    Triple(f, raw.width, raw.height)
+                }.getOrNull()
+            }
+            busy = null
+            if (file == null) { Toast.makeText(ctx, "No se ha podido congelar la imagen", Toast.LENGTH_SHORT).show(); return@launch }
+            val (f, w, h) = file
+            val still = Clip(
+                uri = Uri.fromFile(f), isImage = true, srcDurationUs = 2_000_000L, width = w, height = h,
+                rotation = 0, flip = c.flip, focusX = c.focusX, focusY = c.focusY,
+            )
+            // Si la línea está dentro del clip se divide y la imagen congelada va en medio.
+            val near = local < 200_000 || local > c.outDurationUs - 200_000
+            if (!near && st.splitAtPlayhead()) {
+                st.insertClip(idx + 1, still)
+            } else {
+                st.insertClip(if (local < c.outDurationUs / 2) idx else idx + 1, still)
+            }
+            Toast.makeText(ctx, "Imagen congelada 2 s. Cambia cuánto dura en «Duración».", Toast.LENGTH_LONG).show()
+        }
+    }
+
     fun capturePhoto() {
         val pos = st.positionMs * 1000
         var start = 0L
@@ -850,6 +905,8 @@ fun VideoEditorScreen(
                         VPanel.DURATION -> DurationPanel(st) { panel = VPanel.ALL_PHOTOS }
                         VPanel.ALL_PHOTOS -> AllPhotosPanel(st)
                         VPanel.WIND -> WindPanel(st)
+                        VPanel.TRANSITION -> TransitionPanel(st, transIndex)
+                        VPanel.ANIM -> AnimPanel(st)
                         VPanel.SOUND -> SoundPanel(st) { startVoice() }
                         VPanel.SUBS -> SubtitlesPanel(st, onAuto = { autoSubtitles() }) { ms -> seek(ms) }
                         VPanel.VOICE -> VoicePanel(st)
@@ -878,10 +935,9 @@ fun VideoEditorScreen(
                             is TlHit.LayerStart -> { clearSelection(); st.selectedId = hit.id }
                             is TlHit.LayerEnd -> { clearSelection(); st.selectedId = hit.id }
                             is TlHit.Transition -> {
-                                val c = st.project.clips[hit.index]
-                                st.change { pr -> pr }
-                                st.updateClip(c.id) { it.copy(transitionAfter = !it.transitionAfter) }
-                                Toast.makeText(ctx, if (!c.transitionAfter) "Fundido entre clips activado" else "Fundido quitado", Toast.LENGTH_SHORT).show()
+                                clearSelection()
+                                transIndex = hit.index
+                                panel = VPanel.TRANSITION
                             }
                             is TlHit.VoiceBody -> { clearSelection(); st.selectedVoiceId = hit.id }
                             is TlHit.VoiceStart -> { clearSelection(); st.selectedVoiceId = hit.id }
@@ -926,6 +982,7 @@ fun VideoEditorScreen(
                     },
                     VTool("Encuadrar ave", Icons.Outlined.CenterFocusStrong) { focusBird(clip) },
                     VTool("Sacar foto", Icons.Outlined.PhotoCamera) { capturePhoto() },
+                    if (!clip.isImage) VTool("Congelar", Icons.Outlined.PauseCircle) { freezeFrame() } else null,
                     VTool("Efectos", Icons.Outlined.AutoAwesome) { panel = VPanel.FX },
                     VTool("Girar", Icons.Outlined.RotateRight) { st.change { pr -> pr }; st.updateClip(clip.id) { it.copy(rotation = (it.rotation + 90) % 360) } },
                     VTool("Voltear", Icons.Outlined.Flip) { st.change { pr -> pr }; st.updateClip(clip.id) { it.copy(flip = !it.flip) } },
@@ -948,6 +1005,7 @@ fun VideoEditorScreen(
                         st.pushHistory(); st.updateSelected { l -> l.copy(endMs = st.positionMs.coerceAtLeast(l.startMs + 300)) }
                     },
                     VTool("Todo el vídeo", Icons.Outlined.Expand) { st.pushHistory(); st.updateSelected { it.copy(startMs = 0, endMs = -1) } },
+                    if (layer.type != LayerType.PIP) VTool("Animación", Icons.Outlined.Animation) { panel = VPanel.ANIM } else null,
                     VTool("Duplicar", Icons.Outlined.ContentCopy) { st.addLayer(layer.copy(id = newId(), y = (layer.y - 0.05f).coerceAtLeast(0f))) },
                     VTool("Borrar", Icons.Outlined.Delete) { st.removeLayer(layer.id) },
                 )
@@ -1134,7 +1192,8 @@ private fun VideoPreview(
                     if (bmp != null) drawIntoCanvas { cv -> drawFramed(cv.nativeCanvas, bmp, framing.clip, framing.localUs, st.project.fill, W, H) }
                 }
                 val pos = st.positionMs
-                val active = st.layers.filter { it.activeAt(pos) }
+                val totalMsNow = st.project.totalUs / 1000
+                val active = st.layers.filter { it.activeAt(pos) }.map { LayerAnim.apply(it, pos, totalMsNow) }
                 val lum = st.lumMap
                 drawIntoCanvas { c ->
                     LayerRender.drawAll(ctx, c.nativeCanvas, W, H, active, lum?.let { m -> { r: android.graphics.RectF -> Imaging.averageLum(m, r) } })
@@ -1412,6 +1471,75 @@ private fun WindPanel(st: VideoState) {
     }
 }
 
+@Composable
+private fun TransitionPanel(st: VideoState, index: Int) {
+    VCol {
+        val clips = st.project.clips
+        if (index < 0 || index >= clips.size - 1) { Text("Toca el botón ⇄ que hay entre dos clips.", color = C.Sub, fontSize = 13.sp); return@VCol }
+        val c = clips[index]
+        Text("Entre el clip ${index + 1} y el ${index + 2}", color = C.Soft, fontSize = 13.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TRANSITIONS.forEachIndexed { i, name ->
+                Pill(name, c.transition == i) { st.change { p -> p }; st.updateClip(c.id) { it.copy(transition = i) } }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            when (c.transition) {
+                1 -> "Funde a negro y vuelve a aparecer."
+                2 -> "Se acerca rápido al final del clip y entra el siguiente."
+                3 -> "Un destello blanco tapa el cambio de clip."
+                4 -> "La imagen se desenfoca y aparece el siguiente clip."
+                5 -> "El clip sale hacia la izquierda y el siguiente entra por la derecha."
+                else -> "Corte directo, sin transición."
+            },
+            color = C.Sub, fontSize = 12.sp,
+        )
+        if (clips.size > 2) {
+            Spacer(Modifier.height(10.dp))
+            Pill("Poner «${TRANSITIONS[c.transition]}» en todas las uniones", false) {
+                val t = c.transition
+                st.change { p -> p.copy(clips = p.clips.mapIndexed { i, x -> if (i < p.clips.size - 1) x.copy(transition = t) else x }) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimPanel(st: VideoState) {
+    VCol {
+        val l = st.selected ?: return@VCol
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TEXT_ANIMS.forEachIndexed { i, name ->
+                if (i == 3 && l.type != LayerType.TEXT) return@forEachIndexed
+                Pill(name, l.anim == i) { st.pushHistory(); st.updateSelected { it.copy(anim = i) } }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            when (l.anim) {
+                1 -> "Aparece y desaparece poco a poco."
+                2 -> "Entra desde abajo y sale hacia abajo."
+                3 -> "Las letras aparecen una a una."
+                4 -> "Aparece con un pequeño rebote."
+                5 -> "Entra grande y se coloca en su tamaño."
+                else -> "Aparece y desaparece de golpe."
+            } + " Si dura todo el vídeo, se queda puesto al final.",
+            color = C.Sub, fontSize = 12.sp,
+        )
+        val subs = st.layers.count { it.isSubtitle }
+        if (l.isSubtitle && subs > 1) {
+            Spacer(Modifier.height(10.dp))
+            Pill("Aplicar a los $subs subtítulos", false) {
+                st.pushHistory()
+                val a = l.anim
+                for (i in st.layers.indices) if (st.layers[i].isSubtitle) st.layers[i] = st.layers[i].copy(anim = a)
+            }
+        }
+    }
+}
+
 /** Cambia de una vez lo que dura cada foto del montaje (los vídeos no se tocan). */
 @Composable
 private fun AllPhotosPanel(st: VideoState) {
@@ -1566,7 +1694,15 @@ private fun FormatPanel(st: VideoState, showSafe: Boolean, onSafe: (Boolean) -> 
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Pill("Llenar recortando", st.project.fill) { st.change { it.copy(fill = true) } }
-            Pill("Encajar con bandas negras", !st.project.fill) { st.change { it.copy(fill = false) } }
+            Pill("Encajar entero", !st.project.fill) { st.change { it.copy(fill = false) } }
+        }
+        if (!st.project.fill) {
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Pill("Fondo negro", !st.project.blurBg) { st.change { it.copy(blurBg = false) } }
+                Pill("Fondo desenfocado", st.project.blurBg) { st.change { it.copy(blurBg = true) } }
+            }
+            Text("Con fondo desenfocado, la parte que sobra se rellena con la misma imagen ampliada y borrosa, como en muchos reels.", color = C.Sub, fontSize = 12.sp)
         }
         if (st.project.preset.safeZones) {
             Spacer(Modifier.height(8.dp))
@@ -1773,6 +1909,7 @@ fun VideoSaveDialog(st: VideoState, onDismiss: () -> Unit, onFinished: () -> Uni
                         result = it
                         st.dirty = false
                         if (VideoEngine.pipFailed) Toast.makeText(ctx, "Este móvil no ha podido hacer la superposición: el vídeo se ha guardado sin ella.", Toast.LENGTH_LONG).show()
+                        if (VideoEngine.shadersFailed) Toast.makeText(ctx, "Este móvil no ha podido hacer el desenfoque, el grano o el fondo desenfocado: el vídeo se ha guardado sin ellos.", Toast.LENGTH_LONG).show()
                     }
                     out.onFailure { error = "No se ha podido guardar el vídeo. Prueba con menos calidad. (${it.message})" }
                 }

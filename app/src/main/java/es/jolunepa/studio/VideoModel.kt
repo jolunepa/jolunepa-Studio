@@ -22,7 +22,8 @@ data class Clip(
     val rotation: Int = 0,
     val flip: Boolean = false,
     /** Fundido a negro al pasar al clip siguiente. */
-    val transitionAfter: Boolean = false,
+    /** Transición con el clip siguiente: índice de TRANSITIONS (0 = corte directo). */
+    val transition: Int = 0,
     /** Autozoom: índice de MOTIONS. */
     val motion: Int = 0,
     /** Efecto: índice de CLIP_FX. */
@@ -35,6 +36,8 @@ data class Clip(
     /** Quitar el ruido del viento: 0 no, 1 suave, 2 medio, 3 fuerte. */
     val wind: Int = 0,
 ) {
+    val transitionAfter: Boolean get() = transition != 0
+
     /** Pasa el autozoom (acercar, alejar, desplazar) a puntos de encuadre que se pueden tocar con los dedos. */
     fun motionAsFrames(): Clip {
         if (motion == 0) return this
@@ -93,7 +96,16 @@ data class VoiceClip(
 }
 
 val MOTIONS = listOf("Ninguno", "Acercar", "Alejar", "Desplazar ←", "Desplazar →")
-val CLIP_FX = listOf("Ninguno", "Viñeta", "Desenfoque", "Sepia", "Blanco y negro", "Espejo", "Zoom de golpe", "Pulso", "Parpadeo")
+val CLIP_FX = listOf(
+    "Ninguno", "Viñeta", "Desenfoque", "Sepia", "Blanco y negro", "Espejo", "Zoom de golpe", "Pulso", "Parpadeo",
+    "Temblor de cámara", "Latido con la música", "Giro suave", "Destello", "Grano de película", "Película antigua",
+)
+
+/** Transiciones entre clips. */
+val TRANSITIONS = listOf("Sin transición", "Fundido", "Zoom", "Destello blanco", "Desenfoque", "Deslizar")
+
+/** Animaciones de entrada y salida de textos, firma y emojis. */
+val TEXT_ANIMS = listOf("Ninguna", "Fundido", "Deslizar", "Máquina de escribir", "Rebote", "Zoom")
 
 data class Music(val uri: Uri, val name: String, val durationUs: Long, val volume: Float = 0.8f)
 
@@ -137,6 +149,12 @@ enum class FilterPreset(val label: String) {
     BW("Blanco y negro"),
     VINTAGE("Vintage"),
     VIVID("Intenso"),
+    GOLDEN("Hora dorada"),
+    FOREST("Bosque"),
+    MARSH("Marisma"),
+    WINTER("Invierno"),
+    CINEMA("Cine"),
+    DRAMATIC("Dramático"),
 }
 
 /** Todo el proyecto de vídeo. */
@@ -154,6 +172,8 @@ data class VideoProject(
     val fill: Boolean = true,
     val adjust: Adjust = Adjust(),
     val filter: FilterPreset = FilterPreset.NONE,
+    /** Al encajar sin recortar: relleno desenfocado en lugar de bandas negras. */
+    val blurBg: Boolean = false,
 ) {
     val totalUs: Long get() = clips.sumOf { it.outDurationUs }
 

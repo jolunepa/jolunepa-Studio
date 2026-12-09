@@ -206,6 +206,12 @@ class VideoState : LayerHost {
         if (selectedClipId == id) selectedClipId = project.clips.firstOrNull()?.id
     }
 
+    /** Mete un clip nuevo en una posición (por ejemplo, una imagen congelada). */
+    fun insertClip(index: Int, clip: Clip) {
+        change { p -> p.copy(clips = p.clips.toMutableList().apply { add(index.coerceIn(0, size), clip) }) }
+        selectedClipId = clip.id
+    }
+
     fun duplicateClip(id: Long) {
         val list = project.clips.toMutableList()
         val i = list.indexOfFirst { it.id == id }

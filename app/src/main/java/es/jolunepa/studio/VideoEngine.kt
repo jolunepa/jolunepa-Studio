@@ -247,8 +247,18 @@ fun motionAt(c: Clip, local: Long, len: Long): Pair<Float, Float> {
     return scale to tx
 }
 
-/** Autozoom y efectos de movimiento de cada clip (zoom de golpe, pulso, espejo). */
-class ClipMotion(private val w: ClipWindows) : androidx.media3.effect.MatrixTransformation {
+/**
+ * Autozoom, efectos de movimiento de cada clip (zoom de golpe, pulso, espejo, temblor, latido, giro)
+ * y las transiciones «Zoom» y «Deslizar».
+ */
+class ClipMotion(
+    private val w: ClipWindows,
+    private val aspect: Float = 1f,
+    private val beatUs: Long = 500_000L,
+    private val firstBeatUs: Long = 0L,
+) : androidx.media3.effect.MatrixTransformation {
+    private val transUs = 400_000L
+
     override fun getMatrix(presentationTimeUs: Long): android.graphics.Matrix {
         val m = android.graphics.Matrix()
         val i = w.indexAt(presentationTimeUs)
@@ -259,6 +269,8 @@ class ClipMotion(private val w: ClipWindows) : androidx.media3.effect.MatrixTran
         val p = (local.toFloat() / len).coerceIn(0f, 1f)
         var scale = 1f
         var tx = 0f
+        var ty = 0f
+        var rot = 0f
         when (c.motion) {
             1 -> scale = 1f + 0.18f * p
             2 -> scale = 1.18f - 0.18f * p
@@ -268,11 +280,62 @@ class ClipMotion(private val w: ClipWindows) : androidx.media3.effect.MatrixTran
         when (c.effect) {
             6 -> if (local < 500_000) scale *= 1.25f - 0.25f * (local / 500_000f)
             7 -> scale *= 1f + 0.035f * (1f - kotlin.math.cos(local / 1_000_000.0 * Math.PI * 2 / 0.7).toFloat()) / 2f * 2f
+            9 -> {
+                // Temblor: sacudida corta al empezar el clip que se va calmando.
+                val k = (1f - local / 700_000f).coerceIn(0f, 1f)
+                val s = local / 1_000_000.0
+                scale *= 1.06f
+                tx += (0.035f * k * kotlin.math.sin(s * 57.0).toFloat())
+                ty += (0.03f * k * kotlin.math.sin(s * 43.0 + 1.3).toFloat())
+            }
+            10 -> {
+                // Latido al ritmo de la música: golpe rápido en cada pulso que se suaviza.
+                val ph = (((presentationTimeUs - firstBeatUs) % beatUs + beatUs) % beatUs).toFloat() / beatUs
+                scale *= 1f + 0.05f * kotlin.math.exp(-ph * 7f)
+            }
+            11 -> {
+                // Giro suave mientras se acerca un poco.
+                rot = -3f + 6f * p
+                scale *= 1.1f + 0.06f * p
+            }
+        }
+        // Transiciones con el clip anterior (entrada) y con el siguiente (salida).
+        val prevT = if (i > 0) w.clips[i - 1].transition else 0
+        val nextT = if (i < w.clips.size - 1) c.transition else 0
+        val toEnd = len - local
+        if (nextT == 2 && toEnd < transUs) {
+            val u = 1f - toEnd.toFloat() / transUs
+            scale *= 1f + 0.7f * u * u
+        }
+        if (prevT == 2 && local < transUs) {
+            val v = 1f - local.toFloat() / transUs
+            scale *= 1f + 0.35f * v * v
+        }
+        if (nextT == 5 && toEnd < transUs) {
+            val u = 1f - toEnd.toFloat() / transUs
+            tx -= 2f * u * u
+        }
+        if (prevT == 5 && local < transUs) {
+            val v = 1f - local.toFloat() / transUs
+            tx += 2f * v * v
+        }
+        if (rot != 0f) {
+            // Giro sin deformar: se pasa a proporciones reales, se gira y se vuelve.
+            m.postScale(aspect, 1f)
+            m.postRotate(rot)
+            m.postScale(1f / aspect, 1f)
         }
         m.postScale(scale, scale)
-        m.postTranslate(tx, 0f)
+        m.postTranslate(tx, ty)
         if (c.effect == 5) m.postScale(-1f, 1f)
         return m
+    }
+
+    companion object {
+        fun needed(p: VideoProject): Boolean = p.clips.withIndex().any { (i, c) ->
+            c.motion != 0 || c.effect in listOf(5, 6, 7, 9, 10, 11) || c.frames.isNotEmpty() ||
+                (i < p.clips.size - 1 && c.transition in listOf(2, 5))
+        }
     }
 }
 
@@ -288,11 +351,33 @@ class ClipColor(private val w: ClipWindows) : RgbMatrix {
         0f, 0f, 0f, 1f,
     )
 
+    /** Mezcla con blanco: f = 0 nada, 1 todo blanco (la 4.ª columna suma porque alfa = 1). */
+    private fun flash(base: FloatArray, f: Float): FloatArray {
+        if (f <= 0f) return base
+        val k = 1f - f
+        val out = base.copyOf()
+        for (r in 0 until 3) for (col in 0 until 3) out[col * 4 + r] = base[col * 4 + r] * k
+        out[12] = f; out[13] = f; out[14] = f
+        return out
+    }
+
     override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
         val i = w.indexAt(presentationTimeUs)
         if (i < 0) return identity
         val local = presentationTimeUs - w.starts[i]
-        return when (w.clips[i].effect) {
+        val c = w.clips[i]
+        var f = 0f
+        // «Destello» al empezar el clip.
+        if (c.effect == 12 && local < 450_000) f = maxOf(f, 1f - local / 450_000f)
+        // Transición «Destello blanco»: sube al final de un clip y baja al empezar el siguiente.
+        val toEnd = w.ends[i] - presentationTimeUs
+        if (i < w.clips.size - 1 && c.transition == 3 && toEnd < 250_000) f = maxOf(f, 1f - toEnd / 250_000f)
+        if (i > 0 && w.clips[i - 1].transition == 3 && local < 350_000) f = maxOf(f, 1f - local / 350_000f)
+        return flash(baseMatrix(c, local), f.coerceIn(0f, 1f))
+    }
+
+    private fun baseMatrix(c: Clip, local: Long): FloatArray {
+        return when (c.effect) {
             3 -> m3(floatArrayOf(0.393f, 0.769f, 0.189f, 0.349f, 0.686f, 0.168f, 0.272f, 0.534f, 0.131f))
             4 -> m3(floatArrayOf(0.299f, 0.587f, 0.114f, 0.299f, 0.587f, 0.114f, 0.299f, 0.587f, 0.114f))
             8 -> {
@@ -300,6 +385,12 @@ class ClipColor(private val w: ClipWindows) : RgbMatrix {
                 m3(floatArrayOf(f, 0f, 0f, 0f, f, 0f, 0f, 0f, f))
             }
             else -> identity
+        }
+    }
+
+    companion object {
+        fun needed(p: VideoProject): Boolean = p.clips.withIndex().any { (i, c) ->
+            c.effect in listOf(3, 4, 8, 12) || (i < p.clips.size - 1 && c.transition == 3)
         }
     }
 }
@@ -319,6 +410,40 @@ class LayerOverlay(
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
         if (presentationTimeUs >= startUs && (endUs < 0 || presentationTimeUs <= endUs)) on else off
+}
+
+/** Capa con animación de entrada y salida (fundido, deslizar, máquina de escribir, rebote, zoom). */
+class AnimLayerOverlay(
+    private val layer: Layer,
+    private val full: Bitmap,
+    /** Para «máquina de escribir»: imágenes con las primeras letras (número de letras, imagen). */
+    private val partial: List<Pair<Int, Bitmap>>,
+    private val anchorX: Float,
+    private val anchorY: Float,
+    private val totalMs: Long,
+) : BitmapOverlay() {
+    private val off = OverlaySettings.Builder().setBackgroundFrameAnchor(anchorX, anchorY).setAlphaScale(0f).build()
+
+    private fun posMs(t: Long) = t / 1000
+
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        if (partial.isEmpty()) return full
+        val st = LayerAnim.state(layer, posMs(presentationTimeUs), totalMs)
+        val n = st.chars ?: return full
+        if (n >= layer.text.length) return full
+        return partial.lastOrNull { it.first <= n }?.second ?: partial.first().second
+    }
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        val ms = posMs(presentationTimeUs)
+        if (!layer.activeAt(ms)) return off
+        val st = LayerAnim.state(layer, ms, totalMs)
+        return OverlaySettings.Builder()
+            .setBackgroundFrameAnchor(anchorX, anchorY - 2f * st.dy)
+            .setAlphaScale(st.alpha.coerceIn(0f, 1f))
+            .setScale(st.scale.coerceAtLeast(0.01f), st.scale.coerceAtLeast(0.01f))
+            .build()
+    }
 }
 
 object VideoEngine {
@@ -429,6 +554,36 @@ object VideoEngine {
                 list.add(HslAdjustment.Builder().adjustSaturation(35f).build())
                 list.add(Contrast(0.15f))
             }
+            FilterPreset.GOLDEN -> {
+                list.add(RgbAdjustment.Builder().setRedScale(1.12f).setGreenScale(1.03f).setBlueScale(0.8f).build())
+                list.add(HslAdjustment.Builder().adjustSaturation(12f).build())
+                list.add(Contrast(0.06f))
+            }
+            FilterPreset.FOREST -> {
+                list.add(RgbAdjustment.Builder().setRedScale(0.95f).setGreenScale(1.07f).setBlueScale(0.93f).build())
+                list.add(HslAdjustment.Builder().adjustSaturation(15f).build())
+                list.add(Contrast(0.1f))
+            }
+            FilterPreset.MARSH -> {
+                list.add(RgbAdjustment.Builder().setRedScale(1.06f).setGreenScale(0.99f).setBlueScale(1.04f).build())
+                list.add(HslAdjustment.Builder().adjustSaturation(-8f).build())
+                list.add(Contrast(0.08f))
+            }
+            FilterPreset.WINTER -> {
+                list.add(RgbAdjustment.Builder().setRedScale(0.92f).setGreenScale(0.98f).setBlueScale(1.12f).build())
+                list.add(HslAdjustment.Builder().adjustSaturation(-25f).build())
+                list.add(Brightness(0.04f))
+            }
+            FilterPreset.CINEMA -> {
+                list.add(HslAdjustment.Builder().adjustSaturation(-20f).build())
+                list.add(Contrast(0.18f))
+                list.add(RgbAdjustment.Builder().setRedScale(1.02f).setGreenScale(1.0f).setBlueScale(0.95f).build())
+            }
+            FilterPreset.DRAMATIC -> {
+                list.add(Contrast(0.3f))
+                list.add(HslAdjustment.Builder().adjustSaturation(10f).build())
+                list.add(Brightness(-0.05f))
+            }
         }
         return list
     }
@@ -447,6 +602,8 @@ object VideoEngine {
         cut: Int = 0,
         /** Vista previa: las pistas de música y voz se marcan como repetibles para que el reproductor no falle al redondear. */
         preview: Boolean = false,
+        /** Sin los efectos con sombreador propio (si el móvil diera problemas con ellos). */
+        noShaders: Boolean = false,
     ): Composition {
         val noAudioFx = cut >= 1
         val noExtraAudio = cut >= 2
@@ -492,12 +649,16 @@ object VideoEngine {
                 val ci = cropInfo(c, outW.toFloat() / outH, p.fill)
                 video.add(ClipFraming(clipWindows, idx, ci[0], ci[1]))
             }
-            video.add(
-                Presentation.createForWidthAndHeight(
-                    outW, outH,
-                    if (p.fill) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT,
-                ),
-            )
+            if (!p.fill && p.blurBg && !noShaders) {
+                video.add(BlurFillEffect(outW, outH))
+            } else {
+                video.add(
+                    Presentation.createForWidthAndHeight(
+                        outW, outH,
+                        if (p.fill) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT,
+                    ),
+                )
+            }
             if (!simple && c.effect == 2) video.add(androidx.media3.effect.GaussianBlur(outW / 150f))
             val b = EditedMediaItem.Builder(mib.build())
                 .setDurationUs(c.srcDurationUs)
@@ -616,10 +777,14 @@ object VideoEngine {
             return Composition.Builder(sequences).setEffects(Effects(compAudio, compVideo)).build()
         }
         val windows = ClipWindows(p)
-        if (p.clips.any { it.motion != 0 || it.effect in listOf(5, 6, 7) || it.frames.isNotEmpty() }) compVideo.add(ClipMotion(windows))
-        if (p.clips.any { it.effect in listOf(3, 4, 8) }) compVideo.add(ClipColor(windows))
+        if (ClipMotion.needed(p)) {
+            val beat = if (p.clips.any { it.effect == 10 }) p.music?.let { BeatCache.get(ctx, it.uri) } ?: (500_000L to 0L) else (500_000L to 0L)
+            compVideo.add(ClipMotion(windows, outW.toFloat() / outH, beat.first.coerceAtLeast(150_000L), beat.second))
+        }
+        if (ClipColor.needed(p)) compVideo.add(ClipColor(windows))
+        if (!noShaders && ClipShaderFx.needed(p)) compVideo.add(ClipShaderFx(windows, outW))
         compVideo.addAll(filterEffects(p))
-        val boundaries = p.clips.indices.filter { it < p.clips.size - 1 && p.clips[it].transitionAfter }.map { p.clipStartUs(it + 1) }
+        val boundaries = p.clips.indices.filter { it < p.clips.size - 1 && p.clips[it].transition == 1 }.map { p.clipStartUs(it + 1) }
         if (p.videoFadeIn || p.videoFadeOut || boundaries.isNotEmpty()) {
             compVideo.add(FadeMatrix(total, p.videoFadeIn, p.videoFadeOut, boundaries))
         }
@@ -665,7 +830,27 @@ object VideoEngine {
             LayerRender.draw(ctx, c, W, H, l, auto)
             val ax = 2f * l.x - 1f
             val ay = 1f - 2f * l.y
-            out.add(LayerOverlay(bmp, ax, ay, l.startMs * 1000, if (l.endMs < 0) -1 else l.endMs * 1000))
+            if (l.anim == 0) {
+                out.add(LayerOverlay(bmp, ax, ay, l.startMs * 1000, if (l.endMs < 0) -1 else l.endMs * 1000))
+            } else {
+                // «Máquina de escribir»: imágenes con las primeras letras (como mucho 30 pasos).
+                val partial = mutableListOf<Pair<Int, Bitmap>>()
+                if (l.anim == 3 && l.type == LayerType.TEXT && l.text.isNotEmpty()) {
+                    val n = l.text.length
+                    val steps = minOf(n, 30)
+                    for (j in 0 until steps) {
+                        val k = ((j.toLong() * n) / steps).toInt()
+                        val pb = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                        if (k > 0) {
+                            val pc = Canvas(pb)
+                            pc.translate(bw / 2f - l.x * W, bh / 2f - l.y * H)
+                            LayerRender.draw(ctx, pc, W, H, l.copy(text = l.text.take(k)), auto)
+                        }
+                        partial.add(k to pb)
+                    }
+                }
+                out.add(AnimLayerOverlay(l, bmp, partial, ax, ay, p?.totalUs?.div(1000) ?: Long.MAX_VALUE / 4))
+            }
         }
         // Viñeta: bordes oscuros en los clips que la tengan (debajo de las capas).
         if (p != null && p.clips.any { it.effect == 1 }) {
@@ -703,14 +888,28 @@ object VideoEngine {
         val overlays = withContext(Dispatchers.Default) { buildOverlays(ctx, layers, w, h, lumMap, p) }
         val pips = layers.filter { it.type == LayerType.PIP && it.visible }
         val tmp = File(ctx.cacheDir, "video_${System.currentTimeMillis()}.mp4")
+        shadersFailed = false
         try {
             runTransformer(ctx, buildComposition(ctx, p, w, h, overlays, opts.fps30, pips), tmp, onProgress)
         } catch (e: Exception) {
-            if (pips.isEmpty()) throw e
-            // Si la superposición falla en este móvil, se guarda sin ella.
+            if (e is kotlinx.coroutines.CancellationException) throw e
             tmp.delete()
-            pipFailed = true
-            runTransformer(ctx, buildComposition(ctx, p, w, h, overlays, opts.fps30), tmp, onProgress)
+            if (pips.isNotEmpty()) {
+                // Si la superposición falla en este móvil, se guarda sin ella.
+                pipFailed = true
+                try {
+                    runTransformer(ctx, buildComposition(ctx, p, w, h, overlays, opts.fps30), tmp, onProgress)
+                } catch (e2: Exception) {
+                    if (e2 is kotlinx.coroutines.CancellationException) throw e2
+                    tmp.delete()
+                    shadersFailed = true
+                    runTransformer(ctx, buildComposition(ctx, p, w, h, overlays, opts.fps30, noShaders = true), tmp, onProgress)
+                }
+            } else {
+                // Último intento sin los efectos de sombreador propio (desenfoque, grano, fondo desenfocado).
+                shadersFailed = true
+                runTransformer(ctx, buildComposition(ctx, p, w, h, overlays, opts.fps30, noShaders = true), tmp, onProgress)
+            }
         }
         onProgress(1f)
         return saveToMovies(ctx, tmp)
@@ -719,6 +918,10 @@ object VideoEngine {
     /** Se pone a true si la última exportación tuvo que quitar el vídeo superpuesto. */
     @Volatile
     var pipFailed = false
+
+    /** Se pone a true si hubo que guardar sin los efectos de desenfoque, grano o fondo desenfocado. */
+    @Volatile
+    var shadersFailed = false
 
     private suspend fun runTransformer(ctx: Context, composition: Composition, tmp: File, onProgress: (Float) -> Unit) {
         withContext(Dispatchers.Main) {

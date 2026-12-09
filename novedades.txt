@@ -1,5 +1,7 @@
-Novedades de la versión 1.12.0:
-- Descargar vídeos de YouTube, TikTok, Instagram, Facebook y más: pega el enlace o compártelo con «jl Studio» y elige «Vídeo MP4».
-- Calidad a elegir: 480p, 720p, 1080p o la mejor que haya, entero o solo un trozo.
-- El vídeo se guarda en la galería (Movies › jolunepa Studio) y se puede abrir directamente en el editor de vídeo.
-- Sigue estando la opción de bajar solo el audio en MP3.
+Novedades de la versión 1.13.0 — muchos efectos nuevos:
+- Efectos de clip nuevos: temblor de cámara, latido con la música, giro suave, destello, grano de película y película antigua.
+- Transiciones entre clips: toca el botón ⇄ entre dos clips y elige fundido, zoom, destello blanco, desenfoque o deslizar (o ponla en todas las uniones).
+- Filtros nuevos para naturaleza: hora dorada, bosque, marisma, invierno, cine y dramático.
+- Fondo desenfocado: en Formato › «Encajar entero» › «Fondo desenfocado», el vídeo horizontal se ve entero en un reel vertical, con la misma imagen borrosa detrás en lugar de bandas negras.
+- Textos, firma y emojis animados: fundido, deslizar, máquina de escribir, rebote o zoom (botón «Animación»).
+- Congelar imagen: en un vídeo, para la imagen 2 segundos en el punto que elijas.
